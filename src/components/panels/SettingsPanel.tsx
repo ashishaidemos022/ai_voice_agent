@@ -43,6 +43,16 @@ import {
   XAI_VOICES
 } from '../../../shared/xai-voice-models';
 import {
+  GEMINI_FALLBACK_VOICES,
+  GEMINI_LIVE_MODELS,
+  GEMINI_SPEECH_LANGUAGES,
+  GEMINI_THINKING_LEVELS,
+  normalizeGeminiThinkingLevel,
+  normalizeGeminiVoice,
+  type GeminiVoiceOption
+} from '../../../shared/gemini-live';
+import { listGeminiVoices } from '../../lib/gemini-live-client';
+import {
   listElevenLabsAgents,
   listElevenLabsVoices,
   syncElevenLabsAgent,
@@ -68,7 +78,7 @@ interface SettingsPanelProps {
 
 type ProviderKeyRow = {
   id: string;
-  provider: 'openai' | 'xai' | 'elevenlabs';
+  provider: 'openai' | 'xai' | 'elevenlabs' | 'google';
   key_alias: string;
   last_four: string | null;
   created_at: string;
@@ -128,6 +138,11 @@ const VOICE_PROVIDERS = [
     value: 'xai_realtime',
     label: 'Grok Voice (direct)',
     description: 'Native xAI speech-to-speech with Grok reasoning and tool calling.'
+  },
+  {
+    value: 'gemini_live',
+    label: 'Gemini 4 Live (direct)',
+    description: 'Google native-audio speech-to-speech with thinking, tools, and proactive video.'
   },
   {
     value: 'personaplex',
@@ -210,6 +225,10 @@ export function SettingsPanel({
   const [localProviderKeyId, setLocalProviderKeyId] = useState<string | null>(providerKeyId);
   const [localElevenLabsKeyId, setLocalElevenLabsKeyId] = useState<string | null>(null);
   const [localXAIKeyId, setLocalXAIKeyId] = useState<string | null>(null);
+  const [localGoogleKeyId, setLocalGoogleKeyId] = useState<string | null>(null);
+  const [geminiVoices, setGeminiVoices] = useState<GeminiVoiceOption[]>([...GEMINI_FALLBACK_VOICES]);
+  const [geminiVoicesNote, setGeminiVoicesNote] = useState<string | null>(null);
+  const [geminiVoiceSearch, setGeminiVoiceSearch] = useState('');
   const [providerKeys, setProviderKeys] = useState<ProviderKeyRow[]>([]);
   const [keyAlias, setKeyAlias] = useState('Primary');
   const [apiKey, setApiKey] = useState('');
@@ -241,6 +260,8 @@ export function SettingsPanel({
   const latestElevenLabsKey = providerKeys.find((key) => key.provider === 'elevenlabs') ?? null;
   const latestXAIKeyId = providerKeys.find((key) => key.provider === 'xai')?.id ?? null;
   const latestXAIKey = providerKeys.find((key) => key.provider === 'xai') ?? null;
+  const latestGoogleKeyId = providerKeys.find((key) => key.provider === 'google')?.id ?? null;
+  const latestGoogleKey = providerKeys.find((key) => key.provider === 'google') ?? null;
   const effectiveOpenAIKeyId = localProviderKeyId ?? providerKeyId ?? latestOpenAIKeyId;
   const effectiveElevenLabsKeyId = localElevenLabsKeyId ?? latestElevenLabsKeyId;
   const resolvedProvider = config.voice_provider ?? 'openai_realtime';
@@ -248,6 +269,7 @@ export function SettingsPanel({
   const isElevenLabsTts = resolvedProvider === 'elevenlabs_tts';
   const isElevenLabsAgent = resolvedProvider === 'elevenlabs_agent';
   const isXAI = resolvedProvider === 'xai_realtime';
+  const isGemini = resolvedProvider === 'gemini_live';
   const isGPTLive = resolvedProvider === 'openai_realtime' && isGPTLiveModel(config.model);
   const isAppManagedElevenLabs = isElevenLabsAgent
     && config.voice_provider_config?.configuration_authority === 'app_managed';
@@ -257,7 +279,7 @@ export function SettingsPanel({
     && config.max_response_output_tokens !== -1
     && (!Number.isInteger(config.max_response_output_tokens) || config.max_response_output_tokens < 1024);
   const isElevenLabs = isElevenLabsTts || isElevenLabsAgent;
-  const requiresProviderKey = isElevenLabs || isXAI;
+  const requiresProviderKey = isElevenLabs || isXAI || isGemini;
   const rawVoiceProviderKeyId = config.voice_provider_key_id ?? null;
   const isVoiceProviderKeyElevenLabs = rawVoiceProviderKeyId
     ? providerKeyById.get(rawVoiceProviderKeyId)?.provider === 'elevenlabs'
@@ -268,7 +290,19 @@ export function SettingsPanel({
       ? (providerKeyById.get(rawVoiceProviderKeyId || '')?.provider === 'xai'
           ? rawVoiceProviderKeyId
           : (localXAIKeyId ?? latestXAIKeyId))
-      : null;
+      : isGemini
+        ? (providerKeyById.get(rawVoiceProviderKeyId || '')?.provider === 'google'
+            ? rawVoiceProviderKeyId
+            : (localGoogleKeyId ?? latestGoogleKeyId))
+        : null;
+  const providerKeyLabel = isElevenLabs ? 'an ElevenLabs' : isGemini ? 'a Google AI (Gemini)' : 'an xAI';
+  const filteredGeminiVoices = useMemo(() => {
+    const search = geminiVoiceSearch.trim().toLowerCase();
+    const list = search
+      ? geminiVoices.filter((voice) => `${voice.label} ${voice.value} ${voice.description || ''}`.toLowerCase().includes(search))
+      : geminiVoices;
+    return list.slice(0, 500);
+  }, [geminiVoiceSearch, geminiVoices]);
   const hasRequiredProviderKey = !requiresProviderKey || Boolean(effectiveVoiceProviderKeyId);
   const hasDirectAgentId = !isElevenLabsAgent || isAppManagedElevenLabs || Boolean(
     `${config.voice_provider_config?.agent_id || ''}`.trim()
@@ -295,6 +329,27 @@ export function SettingsPanel({
   useEffect(() => {
     setLocalProviderKeyId(providerKeyId);
   }, [providerKeyId]);
+
+  const geminiVoiceKeyId = isGemini ? effectiveVoiceProviderKeyId : null;
+  useEffect(() => {
+    if (!geminiVoiceKeyId) return;
+    let cancelled = false;
+    listGeminiVoices(geminiVoiceKeyId)
+      .then((voices) => {
+        if (cancelled) return;
+        if (voices.length) {
+          setGeminiVoices(voices);
+          setGeminiVoicesNote(`${voices.length} prebuilt Gemini voices.`);
+        } else {
+          setGeminiVoicesNote('Showing the 30 core Gemini voices.');
+        }
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setGeminiVoicesNote(`Showing the 30 core Gemini voices; the full catalogue did not load (${error instanceof Error ? error.message : 'unknown error'}).`);
+      });
+    return () => { cancelled = true; };
+  }, [geminiVoiceKeyId]);
 
   useEffect(() => {
     if (!showInstructionsDialog) return;
@@ -394,6 +449,7 @@ export function SettingsPanel({
       setLocalProviderKeyId((current) => current ?? rows.find((key) => key.provider === 'openai')?.id ?? null);
       setLocalElevenLabsKeyId((current) => current ?? rows.find((key) => key.provider === 'elevenlabs')?.id ?? null);
       setLocalXAIKeyId((current) => current ?? rows.find((key) => key.provider === 'xai')?.id ?? null);
+      setLocalGoogleKeyId((current) => current ?? rows.find((key) => key.provider === 'google')?.id ?? null);
     } catch (error) {
       console.error('Failed to load provider keys:', error);
     }
@@ -414,9 +470,7 @@ export function SettingsPanel({
       return;
     }
     if (!hasRequiredProviderKey && requiresProviderKey) {
-      setSaveError(isElevenLabs
-        ? 'Add an ElevenLabs API key before saving presets.'
-        : 'Add an xAI API key before saving presets.');
+      setSaveError(`Add ${providerKeyLabel} API key before saving presets.`);
       return;
     }
     if (!hasDirectAgentId) {
@@ -438,7 +492,7 @@ export function SettingsPanel({
       const savedPreset = await saveConfigPreset(
         presetData,
         userId,
-        !isElevenLabs && !isXAI ? (effectiveOpenAIKeyId ?? undefined) : undefined
+        !isElevenLabs && !isXAI && !isGemini ? (effectiveOpenAIKeyId ?? undefined) : undefined
       );
       if (isFirstPreset) {
         const { error: profileError } = await supabase
@@ -467,9 +521,9 @@ export function SettingsPanel({
     }
   };
 
-  const handleSaveProviderKey = async (provider: 'openai' | 'xai' | 'elevenlabs') => {
+  const handleSaveProviderKey = async (provider: 'openai' | 'xai' | 'elevenlabs' | 'google') => {
     if (!apiKey.trim()) {
-      setKeyError(`Please provide your ${provider === 'elevenlabs' ? 'ElevenLabs' : provider === 'xai' ? 'xAI' : 'OpenAI'} API key`);
+      setKeyError(`Please provide your ${provider === 'elevenlabs' ? 'ElevenLabs' : provider === 'xai' ? 'xAI' : provider === 'google' ? 'Google AI (Gemini)' : 'OpenAI'} API key`);
       return;
     }
 
@@ -539,6 +593,10 @@ export function SettingsPanel({
       if (isXAI && providerKeyRow.provider === 'xai') {
         onConfigChange({ ...config, voice_provider_key_id: providerKeyRow.id });
       }
+      if (providerKeyRow.provider === 'google') {
+        setLocalGoogleKeyId(providerKeyRow.id);
+        if (isGemini) onConfigChange({ ...config, voice_provider_key_id: providerKeyRow.id });
+      }
       setApiKey('');
       setKeySuccessMessage(`Key saved and verified (••••${providerKeyRow.last_four}).`);
       await loadProviderKeys();
@@ -581,9 +639,7 @@ export function SettingsPanel({
   const handleUpdateCurrentPreset = async () => {
     if (!activeConfigId) return;
     if (!hasRequiredProviderKey && requiresProviderKey) {
-      setSaveError(isElevenLabs
-        ? 'Add an ElevenLabs API key before saving presets.'
-        : 'Add an xAI API key before saving presets.');
+      setSaveError(`Add ${providerKeyLabel} API key before saving presets.`);
       return;
     }
     if (!hasDirectAgentId) {
@@ -1033,16 +1089,18 @@ export function SettingsPanel({
               <div className="col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="text-sm font-semibold text-white/80">
-                    {isXAI ? 'Grok voice model' : 'OpenAI voice model'}
+                    {isGemini ? 'Gemini voice model' : isXAI ? 'Grok voice model' : 'OpenAI voice model'}
                   </label>
                   <select
-                    value={isXAI ? normalizeXAIVoiceModel(config.model) : config.model}
+                    value={isGemini ? GEMINI_LIVE_MODELS.live : isXAI ? normalizeXAIVoiceModel(config.model) : config.model}
                     onChange={(e) => {
                       const model = e.target.value;
                       onConfigChange({
                         ...config,
                         model,
-                        voice: isXAI
+                        voice: isGemini
+                          ? normalizeGeminiVoice(config.voice)
+                          : isXAI
                           ? normalizeXAIVoice(config.voice)
                           : isGPTLiveModel(model)
                           ? (GPT_LIVE_VOICE_OPTIONS.some((option) => option.value === config.voice) ? config.voice : 'quartz')
@@ -1051,7 +1109,9 @@ export function SettingsPanel({
                     }}
                     className="w-full px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white"
                   >
-                    {isXAI ? (
+                    {isGemini ? (
+                      <option value={GEMINI_LIVE_MODELS.live}>Gemini 4 Live · native audio, thinking, proactive video</option>
+                    ) : isXAI ? (
                       <>
                         <option value={XAI_VOICE_MODELS.default}>Grok Voice latest · currently 3.0</option>
                         <option value={XAI_VOICE_MODELS.flagship}>Grok Voice 3.0 · pinned</option>
@@ -1065,14 +1125,38 @@ export function SettingsPanel({
                     )}
                   </select>
                   <p className="text-xs text-white/50 mt-1">
-                    {isXAI
+                    {isGemini
+                      ? 'Google’s Dec 2026 native-audio model: ~0.39 s to first audio and 2,000+ preset voices.'
+                      : isXAI
                       ? 'Use Grok Voice 3.0 to pin this release, or latest to follow xAI’s current model.'
                       : isGPTLive
                         ? 'GPT-Live handles the conversation while a Responses model handles delegated work.'
                         : 'Realtime 2.1 is the recommended production default.'}
                   </p>
                 </div>
-                {isXAI ? (
+                {isGemini ? (
+                  <div>
+                    <label className="text-sm font-semibold text-white/80">Thinking level</label>
+                    <select
+                      value={normalizeGeminiThinkingLevel(config.voice_provider_config?.thinking_level)}
+                      onChange={(e) => onConfigChange({
+                        ...config,
+                        voice_provider_config: {
+                          ...(config.voice_provider_config || {}),
+                          thinking_level: e.target.value
+                        }
+                      })}
+                      className="w-full px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white"
+                    >
+                      {GEMINI_THINKING_LEVELS.map((level) => (
+                        <option key={level.value} value={level.value}>{level.label}</option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-white/50 mt-1">
+                      Above minimal, tool calls run asynchronously: Gemini acknowledges the caller and keeps talking while tools finish.
+                    </p>
+                  </div>
+                ) : isXAI ? (
                   <div>
                     <label className="text-sm font-semibold text-white/80">Reasoning effort</label>
                     <select
@@ -1145,7 +1229,7 @@ export function SettingsPanel({
                     max={16000}
                     step={128}
                     value={config.max_response_output_tokens}
-                    disabled={isXAI}
+                    disabled={isXAI || isGemini}
                     onChange={(e) =>
                       onConfigChange({
                         ...config,
@@ -1155,7 +1239,7 @@ export function SettingsPanel({
                     className="w-full px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white disabled:opacity-50"
                   />
                   <p className="text-xs text-white/50 mt-1">
-                    {isXAI ? 'Managed by the Grok Voice API.' : 'Keep within model limits to avoid truncation.'}
+                    {isXAI ? 'Managed by the Grok Voice API.' : isGemini ? 'Managed by the Gemini Live API.' : 'Keep within model limits to avoid truncation.'}
                   </p>
                 </div>
               </div>
@@ -1183,6 +1267,8 @@ export function SettingsPanel({
                       onChange={(e) => {
                         const nextProvider = e.target.value as RealtimeConfig['voice_provider'];
                         const nextIsXAI = nextProvider === 'xai_realtime';
+                        const nextIsGemini = nextProvider === 'gemini_live';
+                        const isGeminiVoiceName = GEMINI_FALLBACK_VOICES.some((voice) => voice.value === config.voice);
                         onConfigChange({
                           ...config,
                           voice_provider: nextProvider,
@@ -1190,16 +1276,22 @@ export function SettingsPanel({
                             ? (effectiveElevenLabsKeyId ?? null)
                             : nextIsXAI
                               ? (localXAIKeyId ?? latestXAIKeyId)
-                              : null,
+                              : nextIsGemini
+                                ? (localGoogleKeyId ?? latestGoogleKeyId)
+                                : null,
                           voice_provider_config: config.voice_provider_config ?? {},
                           model: nextIsXAI
                             ? XAI_VOICE_MODELS.default
-                            : config.model.startsWith('grok-voice-')
+                            : nextIsGemini
+                              ? GEMINI_LIVE_MODELS.live
+                            : config.model.startsWith('grok-voice-') || config.model.startsWith('gemini-')
                               ? OPENAI_MODELS.realtime.default
                               : config.model,
                           voice: nextIsXAI
                             ? 'eve'
-                            : XAI_VOICES.some((voice) => voice.value === config.voice)
+                            : nextIsGemini
+                              ? (isGeminiVoiceName ? config.voice : 'Puck')
+                            : XAI_VOICES.some((voice) => voice.value === config.voice) || isGeminiVoiceName
                               ? 'alloy'
                               : config.voice,
                           voice_sample_rate_hz: nextProvider === 'personaplex'
@@ -1225,6 +1317,8 @@ export function SettingsPanel({
                         ? 'PersonaPlex voice ID'
                         : isXAI
                           ? 'Grok voice'
+                        : isGemini
+                          ? 'Gemini voice'
                         : isElevenLabsTts
                           ? 'ElevenLabs voice ID'
                           : isElevenLabsAgent
@@ -1345,6 +1439,31 @@ export function SettingsPanel({
                             )}
                           </div>
                         )}
+                      </div>
+                    ) : isGemini ? (
+                      <div className="space-y-2">
+                        <input
+                          type="search"
+                          value={geminiVoiceSearch}
+                          onChange={(e) => setGeminiVoiceSearch(e.target.value)}
+                          placeholder={`Search ${geminiVoices.length} Gemini voices`}
+                          className="w-full px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white"
+                        />
+                        <select
+                          value={normalizeGeminiVoice(config.voice)}
+                          onChange={(e) => onConfigChange({ ...config, voice: e.target.value })}
+                          className="w-full px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white"
+                        >
+                          {!filteredGeminiVoices.some((voice) => voice.value === normalizeGeminiVoice(config.voice)) && (
+                            <option value={normalizeGeminiVoice(config.voice)}>Selected · {normalizeGeminiVoice(config.voice)}</option>
+                          )}
+                          {filteredGeminiVoices.map((voice) => (
+                            <option key={voice.value} value={voice.value}>
+                              {voice.label}{voice.description ? ` — ${voice.description}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {geminiVoicesNote && <p className="text-xs text-white/50">{geminiVoicesNote}</p>}
                       </div>
                     ) : (
                       <select
@@ -1499,6 +1618,107 @@ export function SettingsPanel({
                     </div>
                   </div>
                   <p className="text-[11px] text-white/50">Used only by the Supabase function that mints ephemeral xAI credentials.</p>
+                  {keyError && <p className="text-xs text-rose-300">{keyError}</p>}
+                  {keySuccessMessage && <p className="text-xs text-emerald-200">{keySuccessMessage}</p>}
+                </div>
+              )}
+              {isGemini && (
+                <div className="rounded-xl border border-cyan-400/20 bg-cyan-500/5 p-4 space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-sm font-semibold text-white/80">Speech accent</label>
+                      <select
+                        value={`${config.voice_provider_config?.speech_language || ''}`}
+                        onChange={(e) => onConfigChange({
+                          ...config,
+                          voice_provider_config: {
+                            ...(config.voice_provider_config ?? {}),
+                            speech_language: e.target.value
+                          }
+                        })}
+                        className="mt-1 w-full px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white"
+                      >
+                        {GEMINI_SPEECH_LANGUAGES.map((language) => (
+                          <option key={language.value} value={language.value}>{language.label}</option>
+                        ))}
+                      </select>
+                      <p className="text-xs text-white/50 mt-1">Pins the voice to a locale, e.g. an Indian or British English accent.</p>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="flex items-center gap-2 cursor-pointer mt-6">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(config.voice_provider_config?.proactive_video)}
+                          onChange={(e) => onConfigChange({
+                            ...config,
+                            voice_provider_config: {
+                              ...(config.voice_provider_config ?? {}),
+                              proactive_video: e.target.checked
+                            }
+                          })}
+                          className="w-4 h-4 text-cyan-400 border-white/20 rounded focus:ring-cyan-400"
+                        />
+                        <span className="text-sm font-semibold text-white/80">Proactive video (preview)</span>
+                      </label>
+                      <p className="text-xs text-white/50">
+                        Shares your camera at 1 frame per second while the mic is on. Gemini can speak up when the scene changes. Increases cost.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+                    <div>
+                      <p className="text-xs uppercase tracking-[0.2em] text-cyan-200/70">Direct connection</p>
+                      <h4 className="text-sm font-semibold text-white">Google AI (Gemini) API key</h4>
+                      <p className="text-xs text-white/60">
+                        The key stays server-side. The browser receives only a single-use Gemini token locked to this agent’s setup.
+                      </p>
+                    </div>
+                    {latestGoogleKey ? (
+                      <div className="text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-400/30 rounded-lg px-3 py-1.5">
+                        Saved: {latestGoogleKey.key_alias} {latestGoogleKey.last_four ? `••••${latestGoogleKey.last_four}` : ''}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-lg px-3 py-1.5">
+                        Required before saving this preset
+                      </div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-white/70">Key label</label>
+                      <input
+                        value={keyAlias}
+                        onChange={(e) => setKeyAlias(e.target.value)}
+                        placeholder="Primary, Production, etc."
+                        className="w-full px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white"
+                        disabled={isSavingKey}
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="text-xs font-semibold text-white/70">API key</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="password"
+                          value={apiKey}
+                          onChange={(e) => setApiKey(e.target.value)}
+                          placeholder="AIza..."
+                          className="flex-1 px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white font-mono"
+                          disabled={isSavingKey}
+                        />
+                        <Button
+                          size="sm"
+                          onClick={() => handleSaveProviderKey('google')}
+                          disabled={isSavingKey || !apiKey.trim()}
+                          className="bg-cyan-500/80 hover:bg-cyan-400 text-white"
+                        >
+                          {isSavingKey ? 'Saving...' : (latestGoogleKey ? 'Update key' : 'Save key')}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-white/50">
+                    Create one in Google AI Studio. The same key powers Gemini 4 Live Translate on the Live Translation page.
+                  </p>
                   {keyError && <p className="text-xs text-rose-300">{keyError}</p>}
                   {keySuccessMessage && <p className="text-xs text-emerald-200">{keySuccessMessage}</p>}
                 </div>

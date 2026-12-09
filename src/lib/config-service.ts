@@ -3,6 +3,7 @@ import { RealtimeConfig } from '../types/voice-agent';
 import type { RagMode, RagSpace } from '../types/rag';
 import { normalizeOpenAIVoiceModel } from '../../shared/openai-models';
 import { normalizeXAIVoice, normalizeXAIVoiceModel } from '../../shared/xai-voice-models';
+import { GEMINI_LIVE_MODELS, normalizeGeminiVoice } from '../../shared/gemini-live';
 
 const RAG_RELATION_SELECT = `
   *,
@@ -61,7 +62,7 @@ export interface AgentConfigPreset {
   chat_theme?: Record<string, any> | null;
   a2ui_enabled?: boolean;
   voice: string;
-  voice_provider?: 'openai_realtime' | 'xai_realtime' | 'personaplex' | 'elevenlabs_tts' | 'elevenlabs_agent' | null;
+  voice_provider?: 'openai_realtime' | 'xai_realtime' | 'gemini_live' | 'personaplex' | 'elevenlabs_tts' | 'elevenlabs_agent' | null;
   voice_provider_key_id?: string | null;
   voice_provider_config?: Record<string, any> | null;
   voice_persona_prompt?: string | null;
@@ -105,7 +106,9 @@ export interface AgentTemplate {
 export function configPresetToRealtimeConfig(preset: AgentConfigPreset): RealtimeConfig {
   const normalizedModel = preset.voice_provider === 'xai_realtime'
     ? normalizeXAIVoiceModel(preset.model)
-    : normalizeOpenAIVoiceModel(preset.model);
+    : preset.voice_provider === 'gemini_live'
+      ? GEMINI_LIVE_MODELS.live
+      : normalizeOpenAIVoiceModel(preset.model);
   const vectorStoreIds = (preset.knowledge_spaces || [])
     .map((binding) => binding.rag_space?.vector_store_id)
     .filter((id): id is string => Boolean(id));
@@ -114,7 +117,11 @@ export function configPresetToRealtimeConfig(preset: AgentConfigPreset): Realtim
     .filter((id): id is string => Boolean(id));
   return {
     model: normalizedModel,
-    voice: preset.voice_provider === 'xai_realtime' ? normalizeXAIVoice(preset.voice) : preset.voice,
+    voice: preset.voice_provider === 'xai_realtime'
+      ? normalizeXAIVoice(preset.voice)
+      : preset.voice_provider === 'gemini_live'
+        ? normalizeGeminiVoice(preset.voice)
+        : preset.voice,
     instructions: preset.instructions,
     temperature: preset.temperature,
     max_response_output_tokens: preset.max_response_output_tokens,
@@ -142,7 +149,7 @@ export function realtimeConfigToPreset(config: RealtimeConfig, name: string): Pa
     a2ui_enabled: config.a2ui_enabled ?? false,
     voice: config.voice,
     voice_provider: provider,
-    voice_provider_key_id: provider === 'elevenlabs_tts' || provider === 'elevenlabs_agent' || provider === 'xai_realtime'
+    voice_provider_key_id: provider === 'elevenlabs_tts' || provider === 'elevenlabs_agent' || provider === 'xai_realtime' || provider === 'gemini_live'
       ? (config.voice_provider_key_id ?? null)
       : null,
     voice_provider_config: config.voice_provider_config ?? {},

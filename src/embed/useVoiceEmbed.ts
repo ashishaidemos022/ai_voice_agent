@@ -50,7 +50,7 @@ export type UseVoiceEmbedResult = {
     name: string;
     summary?: string | null;
     voice?: string | null;
-    voice_provider?: 'openai_realtime' | 'xai_realtime' | 'personaplex' | 'elevenlabs_tts' | 'elevenlabs_agent' | null;
+    voice_provider?: 'openai_realtime' | 'xai_realtime' | 'gemini_live' | 'personaplex' | 'elevenlabs_tts' | 'elevenlabs_agent' | null;
     a2ui_enabled?: boolean;
   } | null;
   isLoadingMeta: boolean;

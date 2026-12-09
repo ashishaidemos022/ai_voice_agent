@@ -1,0 +1,534 @@
+import type { RealtimeConfig } from '../../types/voice-agent';
+import { getAudioManager } from '../audio-manager';
+import { getToolSchemas } from '../tools-registry';
+import { emitBenchmarkEvent, emitBenchmarkMilestone } from '../benchmark-instrumentation';
+import type { GeminiLiveTokenResponse } from '../gemini-live-client';
+import type { VoiceAdapter, VoiceEventType } from './types';
+import {
+  buildGeminiFunctionDeclarations,
+  buildGeminiSetupMessage,
+  describeGeminiClose,
+  GEMINI_LIVE_MODELS,
+  GEMINI_VIDEO_FRAME_INTERVAL_MS,
+  geminiAudioMessage,
+  geminiAudioStreamEndMessage,
+  geminiContextUpdateMessage,
+  geminiTextMessage,
+  geminiToolResponseMessage,
+  geminiVideoMessage,
+  normalizeGeminiThinkingLevel,
+  parseGeminiServerMessage,
+  type GeminiServerEvent
+} from '../../../shared/gemini-live';
+import { pcm16ToBase64 } from '../../../shared/realtime-translation';
+
+type AgentState = 'idle' | 'listening' | 'speaking' | 'thinking' | 'interrupted';
+
+type GeminiLiveAdapterOptions = {
+  /** Mints a fresh single-use token; called for the first connection and every resumption. */
+  getToken: () => Promise<GeminiLiveTokenResponse>;
+  /** Mic sample rate delivered by the AudioManager worklet. */
+  inputSampleRate?: number;
+};
+
+const SETUP_TIMEOUT_MS = 12_000;
+const MAX_CONTEXT_NOTES = 8;
+
+/**
+ * Gemini 4 Live voice agent over the Live API WebSocket (BidiGenerateContentConstrained).
+ * Mic capture and 24 kHz playback go through the shared AudioManager, like the xAI path;
+ * this adapter translates between the Live API protocol and the workspace's voice events.
+ */
+export class GeminiLiveAdapter implements VoiceAdapter {
+  private config: RealtimeConfig;
+  private readonly options: GeminiLiveAdapterOptions;
+  private socket: WebSocket | null = null;
+  private ready = false;
+  private closedByClient = false;
+  private generation = 0;
+  private handlers = new Map<string, Set<(event: any) => void>>();
+  private resumptionHandle: string | null = null;
+  private resuming = false;
+  private thinkingLevel = 'MINIMAL';
+  private proactiveVideo = false;
+  private capturing = false;
+
+  // Turn state
+  private userText = '';
+  private userItemId: string | null = null;
+  private assistantText = '';
+  private assistantItemId: string | null = null;
+  private responseActive = false;
+  private responseInterrupted = false;
+  private suppressAudio = false;
+  private interactionInProgress = false;
+  private pendingUsage: Record<string, number> | null = null;
+  private toolNames = new Map<string, string>();
+  private contextNotes: string[] = [];
+  private notesSinceLastTurn = false;
+
+  // Proactive video
+  private videoStream: MediaStream | null = null;
+  private videoElement: HTMLVideoElement | null = null;
+  private videoTimer: number | null = null;
+
+  constructor(config: RealtimeConfig, options: GeminiLiveAdapterOptions) {
+    this.config = config;
+    this.options = options;
+    this.thinkingLevel = normalizeGeminiThinkingLevel(config.voice_provider_config?.thinking_level);
+    this.proactiveVideo = Boolean(config.voice_provider_config?.proactive_video);
+  }
+
+  async connect(): Promise<void> {
+    this.closedByClient = false;
+    emitBenchmarkEvent('session.connect_started', { provider: 'gemini_live', transport: 'websocket' });
+    await this.open();
+  }
+
+  async reconnect(): Promise<void> {
+    if (this.isConnected()) return;
+    await this.open();
+  }
+
+  private async open(): Promise<void> {
+    const generation = ++this.generation;
+    const token = await this.options.getToken();
+    if (generation !== this.generation || this.closedByClient) return;
+    this.thinkingLevel = normalizeGeminiThinkingLevel(token.thinking_level ?? this.thinkingLevel);
+    this.proactiveVideo = token.proactive_video ?? this.proactiveVideo;
+    const declarations = buildGeminiFunctionDeclarations(
+      getToolSchemas().map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
+      this.thinkingLevel
+    );
+
+    await new Promise<void>((resolve, reject) => {
+      const socket = new WebSocket(token.ws_url);
+      this.socket = socket;
+      this.ready = false;
+      let settled = false;
+      const timer = window.setTimeout(() => fail(new Error('Gemini Live did not confirm the session setup in time')), SETUP_TIMEOUT_MS);
+      const fail = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        try { socket.close(); } catch { /* already closed */ }
+        reject(error);
+      };
+
+      socket.onopen = () => {
+        socket.send(buildGeminiSetupMessage(token.setup, {
+          functionDeclarations: declarations,
+          resumptionHandle: this.resumptionHandle
+        }));
+      };
+      socket.onmessage = async (event) => {
+        if (generation !== this.generation) return;
+        const raw = typeof event.data === 'string' ? event.data : await (event.data as Blob).text();
+        for (const serverEvent of parseGeminiServerMessage(raw)) {
+          if (serverEvent.type === 'setup_complete' && !settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            this.ready = true;
+            const resumed = this.resuming;
+            this.resuming = false;
+            emitBenchmarkEvent('session.connected', { provider: 'gemini_live', resumed });
+            if (!resumed) {
+              this.emit('connected', { type: 'connected' });
+              this.emit('session.updated', { type: 'session.updated' });
+            }
+            resolve();
+            continue;
+          }
+          this.handleServerEvent(serverEvent);
+        }
+      };
+      socket.onerror = () => {
+        if (!settled) fail(new Error('Unable to reach Gemini Live'));
+      };
+      socket.onclose = (event) => {
+        if (generation !== this.generation) return;
+        this.socket = null;
+        this.ready = false;
+        const detail = describeGeminiClose(event.code, event.reason);
+        if (!settled) {
+          fail(new Error(detail));
+          return;
+        }
+        if (this.closedByClient || this.resuming) return;
+        // Unexpected drop (e.g. connection lifetime reached without goAway): resume if we can.
+        if (this.resumptionHandle && event.code !== 1008 && event.code !== 1007) {
+          void this.resume('unexpected-close');
+          return;
+        }
+        if (event.code !== 1000) this.emit('error', { type: 'error', error: detail });
+        this.emit('disconnected', { type: 'disconnected', reason: event.reason || `code ${event.code}` });
+        this.emitAgentState('idle', 'gemini-closed');
+      };
+    });
+
+    if (this.capturing && this.proactiveVideo && !this.videoTimer) void this.startVideo();
+  }
+
+  /** Reconnects with the latest resumption handle; the conversation continues server-side. */
+  private async resume(reason: string): Promise<void> {
+    if (this.resuming || this.closedByClient) return;
+    console.info('[GeminiLiveAdapter] resuming session', reason);
+    this.resuming = true;
+    const previous = this.socket;
+    this.socket = null;
+    this.ready = false;
+    try {
+      previous?.close(1000, 'resuming');
+    } catch {
+      // already closed
+    }
+    try {
+      await this.open();
+    } catch (error) {
+      this.resuming = false;
+      const message = error instanceof Error ? error.message : 'Gemini Live session could not be resumed';
+      this.emit('error', { type: 'error', error: message });
+      this.emit('disconnected', { type: 'disconnected', reason: 'resume-failed' });
+    }
+  }
+
+  disconnect(): void {
+    this.closedByClient = true;
+    this.generation += 1;
+    this.stopVideo();
+    if (this.capturing) {
+      getAudioManager().stopCapture();
+      this.capturing = false;
+    }
+    const socket = this.socket;
+    this.socket = null;
+    this.ready = false;
+    if (socket) {
+      try { socket.close(1000, 'client-ended'); } catch { /* ignore */ }
+    }
+    this.toolNames.clear();
+    this.resumptionHandle = null;
+    this.emit('disconnected', { type: 'disconnected', reason: 'user' });
+  }
+
+  isConnected(): boolean {
+    return this.ready && this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  updateSessionConfig(newConfig: RealtimeConfig): void {
+    const instructionsChanged = newConfig.instructions !== this.config.instructions;
+    this.config = newConfig;
+    if (instructionsChanged) this.sendInstructions();
+  }
+
+  sendAudio(audioData: Int16Array): void {
+    if (!this.isConnected() || audioData.length === 0) return;
+    this.socket!.send(geminiAudioMessage(pcm16ToBase64(audioData), this.options.inputSampleRate ?? 24000));
+  }
+
+  /** Gemini detects turns server-side; there is no buffer to commit or clear. */
+  commitAudio(): void {}
+  clearAudioBuffer(): void {}
+
+  sendFunctionCallOutput(callId: string, output: any): void {
+    const name = this.toolNames.get(callId);
+    if (!name || !this.isConnected()) return; // cancelled by the model, or session gone
+    this.toolNames.delete(callId);
+    // Async (NON_BLOCKING) results are spoken once the model is idle instead of cutting off
+    // the acknowledgement it already gave; BLOCKING calls resume the paused turn directly.
+    const scheduling = this.thinkingLevel === 'MINIMAL' ? undefined : 'WHEN_IDLE';
+    this.socket!.send(geminiToolResponseMessage(callId, name, output, scheduling));
+  }
+
+  sendUserMessage(text: string): void {
+    if (!text.trim() || !this.isConnected()) return;
+    this.socket!.send(geminiTextMessage(text));
+  }
+
+  /**
+   * Gemini has no system-message item; context is folded into the system instruction with a
+   * contextUpdate so it informs later turns without triggering a reply on its own.
+   */
+  sendSystemMessage(text: string): void {
+    const note = text.trim();
+    if (!note) return;
+    this.contextNotes = [...this.contextNotes, note].slice(-MAX_CONTEXT_NOTES);
+    this.notesSinceLastTurn = true;
+    this.sendInstructions();
+  }
+
+  cancelResponse(options?: { suppressState?: boolean }): void {
+    // The Live API has no cancel message. Drop the rest of this turn's audio locally; the
+    // model's own barge-in handling stops generation as soon as the caller speaks.
+    if (!this.responseActive) return;
+    this.suppressAudio = true;
+    this.responseInterrupted = true;
+    this.emit('interruption', { type: 'interruption' });
+    if (!options?.suppressState) this.emitAgentState('interrupted', 'client-cancel');
+  }
+
+  requestResponse(): void {
+    if (!this.notesSinceLastTurn || !this.isConnected()) return;
+    this.notesSinceLastTurn = false;
+    this.socket!.send(geminiTextMessage('Answer my last question now, using the latest context you were given.'));
+  }
+
+  speakAnswer(text: string): void {
+    const answer = text.trim();
+    if (!answer || !this.isConnected()) return;
+    this.suppressAudio = false;
+    this.socket!.send(geminiTextMessage(`Say the following answer to me exactly as written, adding nothing before or after it:\n${answer}`));
+  }
+
+  async startCapture(): Promise<void> {
+    const manager = getAudioManager();
+    if (!manager.isReady()) await manager.initialize();
+    await manager.startCapture((data) => this.sendAudio(data));
+    this.capturing = true;
+    emitBenchmarkEvent('microphone.capture_started', { provider: 'gemini_live' });
+    if (this.proactiveVideo) void this.startVideo();
+  }
+
+  stopCapture(): void {
+    getAudioManager().stopCapture();
+    this.capturing = false;
+    this.stopVideo();
+    // Tells the server-side VAD the stream paused so a trailing phrase is still answered.
+    if (this.isConnected()) this.socket!.send(geminiAudioStreamEndMessage());
+  }
+
+  getWaveformData(): Uint8Array | null {
+    return getAudioManager().getWaveformData();
+  }
+
+  getVolume(): number {
+    return getAudioManager().getVolume();
+  }
+
+  getOutputVolume(): number {
+    return getAudioManager().getOutputVolume();
+  }
+
+  /** The camera feed sent to Gemini when proactive video is on (for a local preview). */
+  getVideoStream(): MediaStream | null {
+    return this.videoStream;
+  }
+
+  on(eventType: VoiceEventType, handler: (event: any) => void): void {
+    if (!this.handlers.has(eventType)) this.handlers.set(eventType, new Set());
+    this.handlers.get(eventType)!.add(handler);
+  }
+
+  off(eventType: VoiceEventType, handler: (event: any) => void): void {
+    this.handlers.get(eventType)?.delete(handler);
+  }
+
+  // ---- internals -----------------------------------------------------------------------
+
+  private emit(eventType: VoiceEventType, payload: any): void {
+    this.handlers.get(eventType)?.forEach((handler) => handler(payload));
+  }
+
+  private emitAgentState(state: AgentState, reason?: string): void {
+    this.emit('agent_state', { type: 'agent_state', state, reason });
+  }
+
+  private sendInstructions(): void {
+    if (!this.isConnected()) return;
+    const base = this.config.instructions?.trim() || '';
+    const notes = this.contextNotes.length
+      ? `\n\nAdditional context for this conversation (most recent last):\n${this.contextNotes.map((note) => `- ${note}`).join('\n')}`
+      : '';
+    this.socket!.send(geminiContextUpdateMessage(`${base}${notes}`.trim()));
+  }
+
+  private finalizeUserTurn(): void {
+    if (!this.userItemId) return;
+    const transcript = this.userText.trim();
+    const itemId = this.userItemId;
+    this.userItemId = null;
+    this.userText = '';
+    emitBenchmarkEvent('vad.speech_stopped', { provider: 'gemini_live' });
+    this.emit('speech.stopped', { type: 'speech.stopped' });
+    if (transcript) {
+      emitBenchmarkEvent('transcript.user_final', { transcript, provider: 'gemini_live' });
+      this.emit('transcript.done', { type: 'transcript.done', transcript, role: 'user', itemId });
+    }
+  }
+
+  private beginResponse(): void {
+    if (this.responseActive) return;
+    this.finalizeUserTurn();
+    this.responseActive = true;
+    this.responseInterrupted = false;
+    this.suppressAudio = false;
+    this.notesSinceLastTurn = false;
+    this.assistantItemId = `gemini-${crypto.randomUUID()}`;
+    this.assistantText = '';
+    emitBenchmarkMilestone('response.created', { response_id: this.assistantItemId, provider: 'gemini_live' });
+    this.emit('response.created', { type: 'response.created', id: this.assistantItemId });
+  }
+
+  private finishAssistantTranscript(): void {
+    const transcript = this.assistantText.trim();
+    if (transcript && this.assistantItemId) {
+      this.emit('transcript.done', { type: 'transcript.done', transcript, role: 'assistant', itemId: this.assistantItemId });
+    }
+    this.assistantText = '';
+  }
+
+  private finishResponse(): void {
+    if (!this.responseActive) return;
+    this.finishAssistantTranscript();
+    this.emit('audio.done', { type: 'audio.done' });
+    const usage = this.pendingUsage;
+    this.pendingUsage = null;
+    this.emit('response.done', {
+      type: 'response.done',
+      response: { provider: 'gemini_live', model: GEMINI_LIVE_MODELS.live, interrupted: this.responseInterrupted, usage: usage || undefined }
+    });
+    emitBenchmarkEvent('response.completed', { provider: 'gemini_live', interrupted: this.responseInterrupted });
+    this.responseActive = false;
+    this.responseInterrupted = false;
+    this.suppressAudio = false;
+    this.assistantItemId = null;
+    this.emitAgentState('idle', 'gemini-turn-complete');
+  }
+
+  private handleServerEvent(event: GeminiServerEvent): void {
+    switch (event.type) {
+      case 'input_transcript':
+      case 'input_transcript_interim': {
+        if (!this.userItemId) {
+          // A new user utterance. If the model was mid-answer this is a barge-in; Gemini
+          // follows up with serverContent.interrupted.
+          this.userItemId = `gemini-user-${crypto.randomUUID()}`;
+          this.userText = '';
+          this.emit('speech.started', { type: 'speech.started' });
+          emitBenchmarkMilestone('vad.speech_started', { provider: 'gemini_live' });
+        }
+        if (event.type === 'input_transcript') {
+          this.userText += event.text;
+          this.emit('transcript.delta', { type: 'transcript.delta', delta: event.text, role: 'user', itemId: this.userItemId });
+        }
+        break;
+      }
+      case 'interrupted':
+        emitBenchmarkEvent('interruption.requested', { provider: 'gemini_live' });
+        this.responseInterrupted = true;
+        this.suppressAudio = true;
+        this.finishAssistantTranscript();
+        this.emit('interruption', { type: 'interruption' });
+        this.emitAgentState('interrupted', 'gemini-barge-in');
+        break;
+      case 'audio':
+        if (this.suppressAudio && this.responseActive) break;
+        this.beginResponse();
+        emitBenchmarkMilestone('audio.first_chunk', { source: 'gemini_live' });
+        this.emitAgentState('speaking');
+        this.emit('audio.delta', { type: 'audio.delta', delta: event.data });
+        break;
+      case 'output_transcript':
+        if (this.suppressAudio && this.responseActive) break;
+        this.beginResponse();
+        emitBenchmarkMilestone('response.first_text', { provider: 'gemini_live' });
+        this.assistantText += event.text;
+        this.emit('transcript.delta', { type: 'transcript.delta', delta: event.text, role: 'assistant', itemId: this.assistantItemId });
+        break;
+      case 'text':
+        // Text parts only appear when the model also returns text; captions come from
+        // outputTranscription, so these are ignored to avoid duplicates.
+        break;
+      case 'tool_call':
+        this.beginResponse();
+        this.emitAgentState('thinking', 'gemini-tool-call');
+        for (const call of event.calls) {
+          this.toolNames.set(call.id, call.name);
+          this.emit('function_call', {
+            type: 'function_call',
+            call: { id: call.id, name: call.name, arguments: JSON.stringify(call.args || {}) }
+          });
+        }
+        break;
+      case 'tool_call_cancellation':
+        event.ids.forEach((id) => this.toolNames.delete(id));
+        break;
+      case 'interaction_status':
+        this.interactionInProgress = event.status === 'IN_PROGRESS' || event.status === 'REQUIRES_ACTION';
+        if (event.status === 'IDLE') this.finishResponse();
+        break;
+      case 'turn_complete':
+        // With thinking above MINIMAL, turnComplete can arrive while async tool work is still
+        // running; interactionStatus IDLE then closes the response instead.
+        if (this.userItemId && !this.responseActive) this.finalizeUserTurn();
+        if (!this.interactionInProgress) this.finishResponse();
+        else this.finishAssistantTranscript();
+        break;
+      case 'generation_complete':
+        break;
+      case 'usage': {
+        const usage = event.usage as Record<string, unknown>;
+        const input = Number(usage.promptTokenCount ?? 0);
+        const output = Number(usage.responseTokenCount ?? usage.candidatesTokenCount ?? 0);
+        const total = Number(usage.totalTokenCount ?? input + output);
+        if (input || output || total) {
+          this.pendingUsage = { input_tokens: input, output_tokens: output, total_tokens: total };
+        }
+        break;
+      }
+      case 'resumption_update':
+        if (event.resumable && event.handle) this.resumptionHandle = event.handle;
+        break;
+      case 'go_away':
+        // The connection is about to hit its lifetime; hop to a fresh one with the handle.
+        void this.resume('go-away');
+        break;
+      case 'error':
+        this.emit('error', { type: 'error', error: event.message });
+        break;
+      default:
+        break;
+    }
+  }
+
+  private async startVideo(): Promise<void> {
+    if (this.videoTimer || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 5 } } });
+      if (!this.capturing || this.closedByClient) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      await video.play();
+      this.videoStream = stream;
+      this.videoElement = video;
+      const canvas = document.createElement('canvas');
+      this.videoTimer = window.setInterval(() => {
+        if (!this.isConnected() || !video.videoWidth) return;
+        const scale = Math.min(1, 640 / video.videoWidth);
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+        const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+        if (base64) this.socket?.send(geminiVideoMessage(base64));
+      }, GEMINI_VIDEO_FRAME_INTERVAL_MS);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Camera unavailable';
+      this.emit('error', { type: 'error', error: `Proactive video needs camera access: ${message}` });
+    }
+  }
+
+  private stopVideo(): void {
+    if (this.videoTimer) window.clearInterval(this.videoTimer);
+    this.videoTimer = null;
+    this.videoStream?.getTracks().forEach((track) => track.stop());
+    this.videoStream = null;
+    if (this.videoElement) this.videoElement.srcObject = null;
+    this.videoElement = null;
+  }
+}

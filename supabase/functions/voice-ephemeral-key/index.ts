@@ -425,6 +425,11 @@ async function createWebRTCSession(agent: VoiceEmbedRecord, sdp: string): Promis
 function validateEmbedVoiceProvider(agentConfig: VoiceEmbedRecord['agent_config']) {
   if (!agentConfig) return;
   const provider = agentConfig.voice_provider || 'openai_realtime';
+  if (provider === 'gemini_live') {
+    // The embeddable widget has no Gemini Live client yet; fail clearly instead of falling
+    // through to the OpenAI path with a Gemini model id.
+    throw new Error('Gemini Live agents are not yet available in voice embeds. Use the workspace, or pick another voice provider for this embed.');
+  }
   if (provider === 'elevenlabs_tts') {
     if (!agentConfig.voice_provider_key_id) {
       throw new Error('ElevenLabs provider key is missing for this embed preset');

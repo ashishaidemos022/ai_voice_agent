@@ -1,5 +1,9 @@
 # AI Voice Agent
 
+## Gemini 4 Live and Gemini 4 Live Translate
+
+In Settings, select **Gemini 4 Live (direct)** and save a Google AI (Gemini) API key. Then pick a voice, a thinking level, an optional speech accent and, optionally, **Proactive video**. **Live Translation** now defaults to **Gemini 4 Live Translate** (70+ target languages, source auto-detected), with ElevenLabs still available as the second engine. See [Gemini 4 Live integration, deployment and verification](docs/GEMINI_LIVE.md).
+
 ## Grok Voice 3.0
 
 In Settings, select **Grok Voice (direct)**, choose your xAI API key, then select **Grok Voice 3.0 · pinned** (or **latest · currently 3.0**) and a voice. The picker includes all 28 built-in voices, with descriptions to help choose a style. Save the preset and start a new call. See [Grok V3 integration and verification](docs/grok-voice-v3.md).

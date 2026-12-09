@@ -95,6 +95,8 @@ export type TranslationServerMessage =
   | { message_type: 'partial_transcript'; text: string }
   | { message_type: 'final_transcript'; text: string }
   | { message_type: 'translation'; text: string }
+  /** Gemini 4 Live Translate only: the translation so far in the current turn (replaces, not appends). */
+  | { message_type: 'partial_translation'; text: string }
   | { message_type: 'audio'; data: string; sample_rate: number }
   | { message_type: TranslationErrorType; error: string };
 

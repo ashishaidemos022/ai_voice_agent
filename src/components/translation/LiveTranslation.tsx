@@ -19,6 +19,15 @@ import {
   type TranslationServerMessage,
   type TranslationTtsModel
 } from '../../../shared/realtime-translation';
+import {
+  GEMINI_DEFAULT_VOICE,
+  GEMINI_FALLBACK_VOICES,
+  GEMINI_TRANSLATE_LANGUAGES,
+  geminiTranslateLanguageLabel,
+  type GeminiVoiceOption
+} from '../../../shared/gemini-live';
+import { listGeminiVoices, requestGeminiTranslateToken } from '../../lib/gemini-live-client';
+import { GeminiTranslationStream } from '../../lib/gemini-translation-client';
 import { cn } from '../../lib/utils';
 import { MainLayout } from '../layout/MainLayout';
 import { Sidebar } from '../layout/Sidebar';
@@ -27,7 +36,19 @@ import { Button } from '../ui/Button';
 type Side = 'a' | 'b';
 const OTHER: Record<Side, Side> = { a: 'b', b: 'a' };
 
-type Participant = { name: string; language: string; voiceId: string };
+type Engine = 'gemini' | 'elevenlabs';
+
+/** ElevenLabs and Gemini use different language codes and voice catalogues, so each keeps its own. */
+type Participant = { name: string; language: string; voiceId: string; geminiLanguage?: string; geminiVoice?: string };
+
+type StreamLike = {
+  state: TranslationStreamState;
+  fatal: boolean;
+  connect(): Promise<void>;
+  pushPcm(frame: Int16Array): void;
+  flushWithSilence(): void;
+  close(): void;
+};
 
 type Turn = {
   id: string;
@@ -35,6 +56,7 @@ type Turn = {
   finals: string[];
   partial: string;
   translation: string[];
+  translationPartial: string;
   onsetAt: number | null;
   firstAudioMs: number | null;
   firstTextMs: number | null;
@@ -57,12 +79,22 @@ type LiveTranslationProps = {
 const SPEECH_ONSET_LEVEL = 0.06;
 const SETTINGS_KEY = 'viaana.liveTranslation.v1';
 
-function loadSaved(): Partial<{ a: Participant; b: Participant; model: TranslationTtsModel; eagerness: TranslationEagerness; zrm: boolean; echoGuard: boolean }> {
+function loadSaved(): Partial<{ a: Participant; b: Participant; engine: Engine; model: TranslationTtsModel; eagerness: TranslationEagerness; zrm: boolean; echoGuard: boolean; echoTarget: boolean }> {
   try {
     return JSON.parse(window.localStorage.getItem(SETTINGS_KEY) || '{}');
   } catch {
     return {};
   }
+}
+
+const GEMINI_CODES = new Set<string>(GEMINI_TRANSLATE_LANGUAGES.map((language) => language.code));
+const ELEVEN_TO_GEMINI: Record<string, string> = { zh: 'zh-Hans', pt: 'pt-BR' };
+
+/** Gemini target code for a participant, derived from their ElevenLabs language when unset. */
+function geminiLanguageOf(person: Participant, fallback: string): string {
+  if (person.geminiLanguage && GEMINI_CODES.has(person.geminiLanguage)) return person.geminiLanguage;
+  const mapped = ELEVEN_TO_GEMINI[person.language] ?? person.language;
+  return GEMINI_CODES.has(mapped) ? mapped : fallback;
 }
 
 function newSessionId() {
@@ -83,7 +115,13 @@ function StatusDot({ status }: { status: StreamStatus }) {
 export function LiveTranslation(props: LiveTranslationProps) {
   const { vaUser, providerKeys, signOut } = useAuth();
   const elevenLabsKeys = useMemo(() => providerKeys.filter((key) => key.provider === 'elevenlabs'), [providerKeys]);
+  const googleKeys = useMemo(() => providerKeys.filter((key) => key.provider === 'google'), [providerKeys]);
   const saved = useMemo(loadSaved, []);
+  const [engine, setEngine] = useState<Engine>(saved.engine ?? 'gemini');
+  const isGemini = engine === 'gemini';
+  const [googleKeyId, setGoogleKeyId] = useState<string | null>(null);
+  const [geminiVoices, setGeminiVoices] = useState<GeminiVoiceOption[]>([...GEMINI_FALLBACK_VOICES]);
+  const [echoTarget, setEchoTarget] = useState(saved.echoTarget ?? false);
 
   const [keyId, setKeyId] = useState<string | null>(null);
   const [voices, setVoices] = useState<ElevenLabsVoiceSummary[]>([]);
@@ -92,6 +130,8 @@ export function LiveTranslation(props: LiveTranslationProps) {
     a: saved.a ?? { name: 'Person A', language: 'en', voiceId: '' },
     b: saved.b ?? { name: 'Person B', language: 'es', voiceId: '' }
   });
+  const langOf = (side: Side) => (isGemini ? geminiLanguageOf(participants[side], side === 'a' ? 'en' : 'es') : participants[side].language);
+  const labelOf = (code: string) => (isGemini ? geminiTranslateLanguageLabel(code) : languageLabel(code));
   const [model, setModel] = useState<TranslationTtsModel>(saved.model ?? 'eleven_v4_turbo');
   const [eagerness, setEagerness] = useState<TranslationEagerness>(saved.eagerness ?? 'medium');
   const [zrm, setZrm] = useState(saved.zrm ?? false);
@@ -106,7 +146,7 @@ export function LiveTranslation(props: LiveTranslationProps) {
   const [micLevel, setMicLevel] = useState(0);
   const [muting, setMuting] = useState(false);
 
-  const streamsRef = useRef<Partial<Record<Side, TranslationStream>>>({});
+  const streamsRef = useRef<Partial<Record<Side, StreamLike>>>({});
   const micRef = useRef<TranslationMic | null>(null);
   const playerRef = useRef<PcmPlayer | null>(null);
   const activeRef = useRef<Side | null>(null);
@@ -120,15 +160,28 @@ export function LiveTranslation(props: LiveTranslationProps) {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ a: participants.a, b: participants.b, model, eagerness, zrm, echoGuard }));
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ a: participants.a, b: participants.b, engine, model, eagerness, zrm, echoGuard, echoTarget }));
     } catch {
       // storage unavailable; settings just won't persist
     }
-  }, [participants, model, eagerness, zrm, echoGuard]);
+  }, [participants, engine, model, eagerness, zrm, echoGuard, echoTarget]);
 
   useEffect(() => {
     if (!keyId && elevenLabsKeys.length) setKeyId(elevenLabsKeys[0].id);
   }, [elevenLabsKeys, keyId]);
+
+  useEffect(() => {
+    if (!googleKeyId && googleKeys.length) setGoogleKeyId(googleKeys[0].id);
+  }, [googleKeys, googleKeyId]);
+
+  useEffect(() => {
+    if (!googleKeyId || !isGemini) return;
+    let cancelled = false;
+    listGeminiVoices(googleKeyId)
+      .then((list) => { if (!cancelled && list.length) setGeminiVoices(list); })
+      .catch(() => undefined); // keep the core voices
+    return () => { cancelled = true; };
+  }, [googleKeyId, isGemini]);
 
   useEffect(() => {
     if (!keyId) return;
@@ -162,7 +215,7 @@ export function LiveTranslation(props: LiveTranslationProps) {
   const startTurn = useCallback((side: Side) => {
     const id = crypto.randomUUID();
     currentTurnRef.current[side] = id;
-    setTurns((list) => [...list, { id, speaker: side, finals: [], partial: '', translation: [], onsetAt: null, firstAudioMs: null, firstTextMs: null }]);
+    setTurns((list) => [...list, { id, speaker: side, finals: [], partial: '', translation: [], translationPartial: '', onsetAt: null, firstAudioMs: null, firstTextMs: null }]);
   }, []);
 
   const handleMessage = useCallback((side: Side, message: TranslationServerMessage) => {
@@ -179,9 +232,17 @@ export function LiveTranslation(props: LiveTranslationProps) {
           updateTurn(side, (turn) => ({
             ...turn,
             translation: [...turn.translation, message.text.trim()],
+            translationPartial: '',
             firstTextMs: turn.firstTextMs ?? (turn.onsetAt ? Math.round(now - turn.onsetAt) : null)
           }));
         }
+        break;
+      case 'partial_translation':
+        updateTurn(side, (turn) => ({
+          ...turn,
+          translationPartial: message.text,
+          firstTextMs: turn.firstTextMs ?? (turn.onsetAt && message.text ? Math.round(now - turn.onsetAt) : null)
+        }));
         break;
       case 'audio':
         playerRef.current?.enqueue(message.data, message.sample_rate);
@@ -236,9 +297,25 @@ export function LiveTranslation(props: LiveTranslationProps) {
     return () => cancelAnimationFrame(frame);
   }, [running, updateTurn]);
 
-  const createStream = useCallback((side: Side, sessionId: string) => {
+  const createStream = useCallback((side: Side, sessionId: string): StreamLike => {
     const speaker = participants[side];
     const listener = participants[OTHER[side]];
+    const callbacks = {
+      onState: (state: TranslationStreamState, detail?: string) => setStatus((current) => ({ ...current, [side]: { state, detail } })),
+      onMessage: (message: TranslationServerMessage) => handleMessageRef.current(side, message)
+    };
+    if (isGemini) {
+      // Gemini detects the source language itself; only the listener's language is sent.
+      return new GeminiTranslationStream(
+        () => requestGeminiTranslateToken({
+          providerKeyId: googleKeyId,
+          targetLanguage: geminiLanguageOf(listener, side === 'a' ? 'es' : 'en'),
+          voice: speaker.geminiVoice || GEMINI_DEFAULT_VOICE,
+          echoTargetLanguage: echoTarget
+        }),
+        callbacks
+      );
+    }
     return new TranslationStream(
       () => requestTranslationToken({
         providerKeyId: keyId,
@@ -252,20 +329,17 @@ export function LiveTranslation(props: LiveTranslationProps) {
           enable_zrm: zrm
         }
       }),
-      {
-        onState: (state, detail) => setStatus((current) => ({ ...current, [side]: { state, detail } })),
-        onMessage: (message) => handleMessageRef.current(side, message)
-      }
+      callbacks
     );
-  }, [eagerness, keyId, model, participants, zrm]);
+  }, [eagerness, echoTarget, googleKeyId, isGemini, keyId, model, participants, zrm]);
 
   const start = async () => {
     setError(null);
-    if (participants.a.language === participants.b.language) {
+    if (langOf('a') === langOf('b')) {
       setError('Pick two different languages.');
       return;
     }
-    if (!participants.a.voiceId || !participants.b.voiceId) {
+    if (!isGemini && (!participants.a.voiceId || !participants.b.voiceId)) {
       setError('Pick a voice for each person.');
       return;
     }
@@ -324,8 +398,8 @@ export function LiveTranslation(props: LiveTranslationProps) {
   }, [running, setSpeaker]);
 
   const swapLanguages = () => setParticipants((current) => ({
-    a: { ...current.a, language: current.b.language },
-    b: { ...current.b, language: current.a.language }
+    a: { ...current.a, language: current.b.language, geminiLanguage: geminiLanguageOf(current.b, 'es') },
+    b: { ...current.b, language: current.a.language, geminiLanguage: geminiLanguageOf(current.a, 'en') }
   }));
 
   const stopPlayback = () => {
@@ -385,26 +459,48 @@ export function LiveTranslation(props: LiveTranslationProps) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1">
             <span className="text-xs text-white/50">Speaks</span>
-            <select
-              className={selectClass}
-              disabled={running}
-              value={person.language}
-              onChange={(event) => setParticipants((current) => ({ ...current, [side]: { ...current[side], language: event.target.value } }))}
-            >
-              {TRANSLATION_LANGUAGES.map((language) => <option key={language.code} value={language.code}>{language.label}</option>)}
-            </select>
+            {isGemini ? (
+              <select
+                className={selectClass}
+                disabled={running}
+                value={langOf(side)}
+                onChange={(event) => setParticipants((current) => ({ ...current, [side]: { ...current[side], geminiLanguage: event.target.value } }))}
+              >
+                {GEMINI_TRANSLATE_LANGUAGES.map((language) => <option key={language.code} value={language.code}>{language.label}</option>)}
+              </select>
+            ) : (
+              <select
+                className={selectClass}
+                disabled={running}
+                value={person.language}
+                onChange={(event) => setParticipants((current) => ({ ...current, [side]: { ...current[side], language: event.target.value } }))}
+              >
+                {TRANSLATION_LANGUAGES.map((language) => <option key={language.code} value={language.code}>{language.label}</option>)}
+              </select>
+            )}
           </label>
           <label className="space-y-1">
             <span className="text-xs text-white/50">Heard by {listener.name} in voice</span>
-            <select
-              className={selectClass}
-              disabled={running || voices.length === 0}
-              value={person.voiceId}
-              onChange={(event) => setParticipants((current) => ({ ...current, [side]: { ...current[side], voiceId: event.target.value } }))}
-            >
-              {voices.length === 0 && <option value="">{voicesError ? 'Voices unavailable' : 'Loading voices…'}</option>}
-              {voices.map((voice) => <option key={voice.voice_id} value={voice.voice_id}>{voice.name}{voice.category ? ` · ${voice.category}` : ''}</option>)}
-            </select>
+            {isGemini ? (
+              <select
+                className={selectClass}
+                disabled={running}
+                value={person.geminiVoice || (side === 'a' ? GEMINI_DEFAULT_VOICE : 'Kore')}
+                onChange={(event) => setParticipants((current) => ({ ...current, [side]: { ...current[side], geminiVoice: event.target.value } }))}
+              >
+                {geminiVoices.map((voice) => <option key={voice.value} value={voice.value}>{voice.label}{voice.description ? ` · ${voice.description}` : ''}</option>)}
+              </select>
+            ) : (
+              <select
+                className={selectClass}
+                disabled={running || voices.length === 0}
+                value={person.voiceId}
+                onChange={(event) => setParticipants((current) => ({ ...current, [side]: { ...current[side], voiceId: event.target.value } }))}
+              >
+                {voices.length === 0 && <option value="">{voicesError ? 'Voices unavailable' : 'Loading voices…'}</option>}
+                {voices.map((voice) => <option key={voice.voice_id} value={voice.voice_id}>{voice.name}{voice.category ? ` · ${voice.category}` : ''}</option>)}
+              </select>
+            )}
           </label>
         </div>
         {running && (
@@ -432,7 +528,7 @@ export function LiveTranslation(props: LiveTranslationProps) {
           </p>
         )}
         <p className="text-xs text-white/40">
-          {languageLabel(person.language)} → {languageLabel(listener.language)}
+          {isGemini ? 'Any language (auto-detected)' : labelOf(langOf(side))} → {labelOf(langOf(OTHER[side]))}
         </p>
       </div>
     );
@@ -444,16 +540,45 @@ export function LiveTranslation(props: LiveTranslationProps) {
         <div className="max-w-6xl mx-auto p-6 lg:p-8 space-y-6">
           <section className="rounded-3xl border border-teal-300/20 bg-gradient-to-br from-teal-500/15 via-slate-950/80 to-cyan-500/10 p-6">
             <div className="flex items-center gap-2 text-xs uppercase tracking-[.3em] text-teal-200">
-              <Languages className="w-4 h-4" /> Eleven Realtime Translation · alpha
+              <Languages className="w-4 h-4" /> {isGemini ? 'Gemini 4 Live Translate' : 'Eleven Realtime Translation · alpha'}
             </div>
             <h2 className="mt-3 text-3xl font-semibold font-display text-white">Live conversation translation</h2>
             <p className="text-white/55 mt-2 max-w-3xl">
               Each person speaks their own language and hears the other in theirs, in a natural voice. Take turns on one device:
               tap your side (or press 1 / 2) and talk. Translation starts while you are still speaking.
             </p>
+            <div className="mt-4 inline-flex rounded-xl border border-white/10 bg-slate-950/60 p-1" role="radiogroup" aria-label="Translation engine">
+              {([
+                { id: 'gemini', label: 'Gemini 4 Live Translate', hint: '70+ languages · keeps the speaker’s voice' },
+                { id: 'elevenlabs', label: 'ElevenLabs', hint: 'Enterprise alpha · ElevenLabs voices' }
+              ] as const).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={engine === option.id}
+                  disabled={running || starting}
+                  onClick={() => setEngine(option.id)}
+                  title={option.hint}
+                  className={cn(
+                    'rounded-lg px-4 py-2 text-sm transition-colors disabled:opacity-60',
+                    engine === option.id ? 'bg-teal-300 text-slate-950 font-semibold' : 'text-white/60 hover:text-white'
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </section>
 
-          {elevenLabsKeys.length === 0 && (
+          {isGemini && googleKeys.length === 0 && (
+            <div className="rounded-2xl border border-amber-300/30 bg-amber-400/10 p-4 text-sm text-amber-100 flex gap-3">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              Add a Google AI (Gemini) API key: open Create Agent, pick the Gemini 4 Live voice provider, and save the key there. It stays server-side.
+            </div>
+          )}
+
+          {!isGemini && elevenLabsKeys.length === 0 && (
             <div className="rounded-2xl border border-amber-300/30 bg-amber-400/10 p-4 text-sm text-amber-100 flex gap-3">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               Add an ElevenLabs API key under Create Agent → provider keys. Realtime Translation is currently limited to ElevenLabs enterprise workspaces.
@@ -477,7 +602,27 @@ export function LiveTranslation(props: LiveTranslationProps) {
           </section>
 
           <section className="rounded-2xl border border-white/10 bg-slate-950/50 p-5 grid md:grid-cols-2 xl:grid-cols-4 gap-4">
-            {elevenLabsKeys.length > 1 && (
+            {isGemini && googleKeys.length > 1 && (
+              <label className="space-y-1">
+                <span className="text-xs text-white/50">Google AI key</span>
+                <select className={selectClass} disabled={running} value={googleKeyId ?? ''} onChange={(event) => setGoogleKeyId(event.target.value)}>
+                  {googleKeys.map((key) => <option key={key.id} value={key.id}>{key.key_alias}{key.last_four ? ` ••${key.last_four}` : ''}</option>)}
+                </select>
+              </label>
+            )}
+            {isGemini && (
+              <div className="space-y-2 text-sm text-white/70 md:col-span-2">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={echoTarget} disabled={running} onChange={(event) => setEchoTarget(event.target.checked)} />
+                  <Volume2 className="w-4 h-4 text-white/40" /> Repeat speech already in the target language
+                </label>
+                <p className="text-xs text-white/40">
+                  Gemini detects the spoken language automatically and preserves each speaker’s voice; the voice you pick is used when it can’t.
+                  Automatic echo reduction keeps it from re-translating its own output.
+                </p>
+              </div>
+            )}
+            {!isGemini && elevenLabsKeys.length > 1 && (
               <label className="space-y-1">
                 <span className="text-xs text-white/50">ElevenLabs key</span>
                 <select className={selectClass} disabled={running} value={keyId ?? ''} onChange={(event) => setKeyId(event.target.value)}>
@@ -485,6 +630,7 @@ export function LiveTranslation(props: LiveTranslationProps) {
                 </select>
               </label>
             )}
+            {!isGemini && (<>
             <label className="space-y-1">
               <span className="text-xs text-white/50">Voice model</span>
               <select className={selectClass} disabled={running} value={model} onChange={(event) => setModel(event.target.value as TranslationTtsModel)}>
@@ -502,6 +648,9 @@ export function LiveTranslation(props: LiveTranslationProps) {
                 <input type="checkbox" checked={zrm} disabled={running} onChange={(event) => setZrm(event.target.checked)} />
                 <ShieldCheck className="w-4 h-4 text-white/40" /> Zero Retention Mode
               </label>
+            </div>
+            </>)}
+            <div className="space-y-2 text-sm text-white/70">
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={echoGuard} onChange={(event) => setEchoGuard(event.target.checked)} />
                 <Headphones className="w-4 h-4 text-white/40" /> Echo guard (mute mic during playback)
@@ -530,7 +679,7 @@ export function LiveTranslation(props: LiveTranslationProps) {
                 </span>
               </>
             ) : (
-              <Button onClick={() => void start()} loading={starting} disabled={elevenLabsKeys.length === 0 || voices.length === 0}>
+              <Button onClick={() => void start()} loading={starting} disabled={isGemini ? googleKeys.length === 0 : elevenLabsKeys.length === 0 || voices.length === 0}>
                 {!starting && <Play className="w-4 h-4" />} Start conversation
               </Button>
             )}
@@ -544,13 +693,13 @@ export function LiveTranslation(props: LiveTranslationProps) {
               </p>
             ) : (
               <ol className="space-y-4">
-                {turns.filter((turn) => turn.finals.length || turn.partial || turn.translation.length).map((turn) => {
+                {turns.filter((turn) => turn.finals.length || turn.partial || turn.translation.length || turn.translationPartial).map((turn) => {
                   const speaker = participants[turn.speaker];
                   const listener = participants[OTHER[turn.speaker]];
                   return (
                     <li key={turn.id} className={cn('rounded-xl border p-4', turn.speaker === 'a' ? 'border-cyan-300/20 bg-cyan-400/5 mr-12' : 'border-violet-300/20 bg-violet-400/5 ml-12')}>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/40">
-                        <span>{speaker.name} · {languageLabel(speaker.language)}</span>
+                        <span>{speaker.name}{isGemini ? '' : ` · ${labelOf(langOf(turn.speaker))}`}</span>
                         <span className="tabular-nums">
                           {turn.firstTextMs !== null && <>text {turn.firstTextMs} ms</>}
                           {turn.firstAudioMs !== null && <> · voice {turn.firstAudioMs} ms</>}
@@ -560,10 +709,11 @@ export function LiveTranslation(props: LiveTranslationProps) {
                         {turn.finals.join(' ')}
                         {turn.partial && <span className="text-white/40 italic"> {turn.partial}</span>}
                       </p>
-                      {turn.translation.length > 0 && (
+                      {(turn.translation.length > 0 || turn.translationPartial) && (
                         <p className="mt-2 text-teal-100">
-                          <span className="text-xs text-white/40 mr-2">{listener.name} hears · {languageLabel(listener.language)}</span>
+                          <span className="text-xs text-white/40 mr-2">{listener.name} hears · {labelOf(langOf(OTHER[turn.speaker]))}</span>
                           {turn.translation.join(' ')}
+                          {turn.translationPartial && <span className="text-teal-100/60 italic"> {turn.translationPartial}</span>}
                         </p>
                       )}
                     </li>

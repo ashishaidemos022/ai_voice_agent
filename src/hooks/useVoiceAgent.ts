@@ -3,6 +3,8 @@ import { AudioManager, getAudioManager } from '../lib/audio-manager';
 import { startMicrophone } from '../lib/microphone-start';
 import { AgentState, RealtimeAPIClient } from '../lib/realtime-client';
 import { PersonaPlexVoiceAdapter } from '../lib/voice-adapters/personaplex-adapter';
+import { GeminiLiveAdapter } from '../lib/voice-adapters/gemini-live-adapter';
+import { requestGeminiAgentToken } from '../lib/gemini-live-client';
 import { ElevenLabsVoiceAdapter } from '../lib/voice-adapters/elevenlabs-adapter';
 import { ElevenLabsAgentAdapter } from '../lib/voice-adapters/elevenlabs-agent-adapter';
 import type { VoiceAdapter } from '../lib/voice-adapters/types';
@@ -1316,7 +1318,7 @@ export function useVoiceAgent(modelPolicy: AgentModelPolicyConfig = DEFAULT_MODE
         if (!audioManagerRef.current) {
           audioManagerRef.current = getAudioManager();
         }
-        if (audioManagerRef.current && (provider === 'personaplex' || provider === 'elevenlabs_tts' || provider === 'xai_realtime')) {
+        if (audioManagerRef.current && (provider === 'personaplex' || provider === 'elevenlabs_tts' || provider === 'xai_realtime' || provider === 'gemini_live')) {
           if (audioManagerRef.current.isReady()) {
             console.warn('[useVoiceAgent] AudioManager already ready - reusing singleton');
           } else {
@@ -1398,6 +1400,11 @@ export function useVoiceAgent(modelPolicy: AgentModelPolicyConfig = DEFAULT_MODE
                   ? new RealtimeAPIClient(hydratedConfig, {
                       apiKey: realtimeWebSocketToken || undefined,
                       provider: 'xai'
+                    })
+                : provider === 'gemini_live'
+                  ? new GeminiLiveAdapter(hydratedConfig, {
+                      // A fresh single-use token per connection, including session resumptions.
+                      getToken: () => requestGeminiAgentToken(configId)
                     })
                 : await (async () => {
                     const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;

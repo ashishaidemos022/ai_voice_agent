@@ -32,11 +32,12 @@ test('Unmute works after reconnect and recovers from a failed or canceled start'
   try {
     const bundle = await build({ entryPoints: ['src/hooks/useVoiceAgent.ts'], bundle: true, write: false, platform: 'node', format: 'esm', define: { 'import.meta.env': '{}' }, plugins: [{ name: 'hook-boundaries', setup(builder) {
       builder.onResolve({ filter: /^react(?:\/.*)?$/ }, args => ({ path: pathToFileURL(require.resolve(args.path)).href, external: true }));
-      builder.onResolve({ filter: /(?:audio-manager|realtime-client|personaplex-adapter|elevenlabs-adapter|elevenlabs-agent-adapter|supabase|signal-bus|tools-registry|rag-service|config-service|AuthContext|usage-tracker|personaplex-gateway|elevenlabs-gateway|elevenlabs-agent|realtime-session|model-route-metrics|a2ui|benchmark-instrumentation|benchmark-audio-store)$/ }, args => ({ path: args.path, namespace: 'mock' }));
+      builder.onResolve({ filter: /(?:audio-manager|realtime-client|personaplex-adapter|elevenlabs-adapter|elevenlabs-agent-adapter|gemini-live-adapter|gemini-live-client|supabase|signal-bus|tools-registry|rag-service|config-service|AuthContext|usage-tracker|personaplex-gateway|elevenlabs-gateway|elevenlabs-agent|realtime-session|model-route-metrics|a2ui|benchmark-instrumentation|benchmark-audio-store)$/ }, args => ({ path: args.path, namespace: 'mock' }));
       builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: `
         export const getAudioManager=()=>globalThis.micFixture.audio;
         export const RealtimeAPIClient=globalThis.micFixture.Client;
-        export const PersonaPlexVoiceAdapter=RealtimeAPIClient, ElevenLabsVoiceAdapter=RealtimeAPIClient, ElevenLabsAgentAdapter=RealtimeAPIClient;
+        export const PersonaPlexVoiceAdapter=RealtimeAPIClient, ElevenLabsVoiceAdapter=RealtimeAPIClient, ElevenLabsAgentAdapter=RealtimeAPIClient, GeminiLiveAdapter=RealtimeAPIClient;
+        export const requestGeminiAgentToken=async()=>({});
         export const supabase=globalThis.micFixture.db;
         export const useAuth=()=>({vaUser:globalThis.micFixture.user});
         export const getConfigPresetById=async()=>null, configPresetToRealtimeConfig=p=>p;

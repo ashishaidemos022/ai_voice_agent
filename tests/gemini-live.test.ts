@@ -1,0 +1,368 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import {
+  buildGeminiAuthTokenRequest,
+  buildGeminiFunctionDeclarations,
+  buildGeminiLiveLockedSetup,
+  buildGeminiSetupMessage,
+  buildGeminiTranslateSetup,
+  GEMINI_LIVE_MODELS,
+  GEMINI_TRANSLATE_LANGUAGES,
+  geminiConstrainedWsUrl,
+  geminiSetupFieldMask,
+  geminiToolResponseMessage,
+  normalizeGeminiThinkingLevel,
+  normalizeGeminiVoice,
+  parseGeminiDuration,
+  parseGeminiServerMessage,
+  parseGeminiVoiceCatalog
+} from '../shared/gemini-live.ts';
+
+test('Gemini 4 Live locked setup carries model, voice, thinking, proactivity and VAD', () => {
+  const setup = buildGeminiLiveLockedSetup({
+    instructions: '  Help callers with orders. ',
+    voice: 'Kore',
+    providerConfig: { thinking_level: 'high', speech_language: 'en-IN', proactive_video: true },
+    vadEnabled: true,
+    silenceDurationMs: 600,
+    prefixPaddingMs: 200
+  }) as any;
+  assert.equal(setup.model, 'models/gemini-4-live');
+  assert.deepEqual(setup.generationConfig.responseModalities, ['AUDIO']);
+  assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Kore');
+  assert.equal(setup.generationConfig.speechConfig.languageCode, 'en-IN');
+  assert.deepEqual(setup.generationConfig.thinkingConfig, { thinkingLevel: 'HIGH' });
+  assert.deepEqual(setup.proactivity, { proactiveAudio: true, proactiveVideo: true });
+  assert.equal(setup.systemInstruction.parts[0].text, 'Help callers with orders.');
+  assert.deepEqual(setup.realtimeInputConfig.automaticActivityDetection, { silenceDurationMs: 600, prefixPaddingMs: 200 });
+  assert.deepEqual(setup.contextWindowCompression, { slidingWindow: {} });
+  assert.deepEqual(setup.inputAudioTranscription, {});
+  // Affective dialog is removed on Gemini 4 Live and must not be sent.
+  assert.equal('enableAffectiveDialog' in setup.generationConfig, false);
+
+  const minimal = buildGeminiLiveLockedSetup({ voice: '<script>', providerConfig: { thinking_level: 'XHIGH' } }) as any;
+  assert.equal(minimal.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Puck');
+  assert.equal('thinkingConfig' in minimal.generationConfig, false, 'MINIMAL is the default and is omitted');
+  assert.equal('proactivity' in minimal, false, 'proactive audio is always on and must not be set false');
+  assert.equal('systemInstruction' in minimal, false);
+  assert.equal(normalizeGeminiThinkingLevel('medium'), 'MEDIUM');
+  assert.equal(normalizeGeminiThinkingLevel('XHIGH'), 'MINIMAL');
+  assert.equal(normalizeGeminiVoice(' Sulafat '), 'Sulafat');
+});
+
+test('tools are BLOCKING at minimal thinking and NON_BLOCKING above it', () => {
+  const tools = [
+    { name: 'lookup_order', description: 'Find an order', parameters: { type: 'object', properties: { id: { type: 'string' } } } },
+    { name: 'bad name!', description: 'dropped' }
+  ];
+  const minimal = buildGeminiFunctionDeclarations(tools, 'MINIMAL') as any[];
+  assert.equal(minimal.length, 1);
+  assert.equal(minimal[0].behavior, 'BLOCKING');
+  assert.deepEqual(minimal[0].parametersJsonSchema.properties.id, { type: 'string' });
+  assert.equal((buildGeminiFunctionDeclarations(tools, 'LOW') as any[])[0].behavior, 'NON_BLOCKING');
+
+  const message = JSON.parse(buildGeminiSetupMessage({ model: 'models/gemini-4-live' }, { functionDeclarations: minimal, resumptionHandle: 'h-1' }));
+  assert.equal(message.setup.tools[0].functionDeclarations[0].name, 'lookup_order');
+  assert.deepEqual(message.setup.sessionResumption, { handle: 'h-1' });
+  assert.deepEqual(JSON.parse(buildGeminiSetupMessage({ model: 'm' })).setup.sessionResumption, {});
+});
+
+test('ephemeral token request locks every setup field like @google/genai', () => {
+  const setup = buildGeminiLiveLockedSetup({ instructions: 'Hi', voice: 'Puck', providerConfig: { thinking_level: 'LOW' } });
+  const mask = geminiSetupFieldMask(setup);
+  for (const field of ['model', 'generationConfig.responseModalities', 'generationConfig.speechConfig', 'generationConfig.thinkingConfig', 'systemInstruction.parts', 'inputAudioTranscription', 'contextWindowCompression.slidingWindow']) {
+    assert.ok(mask.split(',').includes(field), `${field} locked`);
+  }
+  assert.ok(!mask.includes('tools') && !mask.includes('sessionResumption'), 'client may add tools and resumption');
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  const body = buildGeminiAuthTokenRequest(setup, now) as any;
+  assert.equal(body.uses, 1);
+  assert.equal(body.expireTime, '2026-12-09T12:30:00.000Z');
+  assert.equal(body.newSessionExpireTime, '2026-12-09T12:02:00.000Z');
+  assert.equal(body.bidiGenerateContentSetup, setup);
+  assert.equal(body.fieldMask, mask);
+  assert.equal(
+    geminiConstrainedWsUrl('auth_tokens/abc'),
+    'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=auth_tokens%2Fabc'
+  );
+});
+
+test('Gemini 4 Live Translate setup and language validation', () => {
+  const setup = buildGeminiTranslateSetup({ targetLanguage: 'pt-BR', voice: 'Charon', echoTargetLanguage: true }) as any;
+  assert.equal(setup.model, `models/${GEMINI_LIVE_MODELS.translate}`);
+  assert.deepEqual(setup.generationConfig.translationConfig, { targetLanguageCode: 'pt-BR', echoTargetLanguage: true });
+  assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Charon');
+  assert.equal('tools' in setup || 'thinkingConfig' in setup.generationConfig, false, 'translate has no tools or thinking');
+  assert.throws(() => buildGeminiTranslateSetup({ targetLanguage: 'tlh' }), /does not support/);
+  assert.throws(() => buildGeminiTranslateSetup({ targetLanguage: 'English' }), /code/);
+  assert.ok(GEMINI_TRANSLATE_LANGUAGES.length >= 70);
+  assert.equal(new Set(GEMINI_TRANSLATE_LANGUAGES.map((language) => language.code)).size, GEMINI_TRANSLATE_LANGUAGES.length);
+});
+
+test('server messages flatten into ordered events', () => {
+  const events = parseGeminiServerMessage(JSON.stringify({
+    serverContent: {
+      inputTranscription: { text: 'where is ' },
+      modelTurn: { parts: [{ thought: true, text: 'hidden' }, { inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] },
+      outputTranscription: { text: 'It ships' },
+      turnComplete: true,
+      interactionStatus: 'IN_PROGRESS'
+    },
+    usageMetadata: { promptTokenCount: 10, responseTokenCount: 4, totalTokenCount: 14 }
+  }));
+  assert.deepEqual(events.map((event) => event.type), ['input_transcript', 'audio', 'output_transcript', 'interaction_status', 'turn_complete', 'usage']);
+  assert.deepEqual(events[1], { type: 'audio', data: 'AAAA', sampleRate: 24000 });
+  assert.deepEqual(parseGeminiServerMessage(JSON.stringify({ toolCall: { functionCalls: [{ id: 'c1', name: 'lookup_order', args: { id: '7' } }] } })),
+    [{ type: 'tool_call', calls: [{ id: 'c1', name: 'lookup_order', args: { id: '7' } }] }]);
+  assert.deepEqual(parseGeminiServerMessage(JSON.stringify({ goAway: { timeLeft: '9.5s' }, sessionResumptionUpdate: { newHandle: 'h2', resumable: true } })),
+    [{ type: 'go_away', timeLeftMs: 9500 }, { type: 'resumption_update', handle: 'h2', resumable: true }]);
+  assert.deepEqual(parseGeminiServerMessage(JSON.stringify({ toolCallCancellation: { ids: ['c1'] } })), [{ type: 'tool_call_cancellation', ids: ['c1'] }]);
+  assert.deepEqual(parseGeminiServerMessage('not json'), []);
+  assert.equal(parseGeminiDuration('30s'), 30000);
+});
+
+test('tool responses carry id, name and an object response', () => {
+  assert.deepEqual(JSON.parse(geminiToolResponseMessage('c1', 'lookup_order', '{"status":"shipped"}', 'WHEN_IDLE')),
+    { toolResponse: { functionResponses: [{ id: 'c1', name: 'lookup_order', response: { status: 'shipped', scheduling: 'WHEN_IDLE' } }] } });
+  assert.deepEqual(JSON.parse(geminiToolResponseMessage('c2', 'count', 3)).toolResponse.functionResponses[0].response, { result: 3 });
+  assert.deepEqual(JSON.parse(geminiToolResponseMessage('c3', 'say', 'plain text')).toolResponse.functionResponses[0].response, { result: 'plain text' });
+});
+
+test('voice catalogue parsing tolerates response shapes', () => {
+  assert.deepEqual(parseGeminiVoiceCatalog({ voices: [
+    { name: 'voices/Puck', displayName: 'Puck', description: 'Upbeat' },
+    { voiceName: 'Kore', languageCode: 'en-US' },
+    { name: 'voices/Puck' },
+    { nothing: true }
+  ] }), [
+    { value: 'Puck', label: 'Puck', description: 'Upbeat' },
+    { value: 'Kore', label: 'Kore', description: 'en-US' }
+  ]);
+  assert.deepEqual(parseGeminiVoiceCatalog(null), []);
+});
+
+// ---- Browser modules against a scripted Live API -------------------------------------------
+
+type FakeSocket = {
+  url: string;
+  sent: any[];
+  readyState: number;
+  onopen?: () => void;
+  onmessage?: (event: { data: string }) => void;
+  onclose?: (event: { code: number; reason: string }) => void;
+  onerror?: () => void;
+  server: (message: unknown) => void;
+  closed?: { code?: number; reason?: string };
+};
+
+async function loadBrowserModule(entry: string) {
+  const bundle = await build({
+    entryPoints: [entry], bundle: true, write: false, platform: 'node', format: 'esm',
+    plugins: [{ name: 'browser-boundaries', setup(builder) {
+      builder.onResolve({ filter: /(?:tools-registry|audio-manager|benchmark-instrumentation|supabase)$/ }, (args) => ({ path: args.path, namespace: 'mock' }));
+      builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: [
+        'export const getToolSchemas=()=>[{type:"function",name:"lookup_order",description:"Find an order",parameters:{type:"object",properties:{id:{type:"string"}}}}];',
+        'export const getAudioManager=()=>globalThis.geminiTestAudio;',
+        'export const emitBenchmarkEvent=()=>{}; export const emitBenchmarkMilestone=()=>{};',
+        'export const supabase={};'
+      ].join('\n') }));
+    } }]
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+}
+
+function installFakeBrowser() {
+  const runtime = globalThis as any;
+  const original = { WebSocket: runtime.WebSocket, window: runtime.window, audio: runtime.geminiTestAudio };
+  const sockets: FakeSocket[] = [];
+  class Socket {
+    static OPEN = 1;
+    readyState = 0; sent: any[] = []; url: string;
+    onopen?: () => void; onmessage?: (event: { data: string }) => void;
+    onclose?: (event: { code: number; reason: string }) => void; onerror?: () => void;
+    closed?: { code?: number; reason?: string };
+    constructor(url: string) {
+      this.url = url; sockets.push(this as unknown as FakeSocket);
+      queueMicrotask(() => { this.readyState = 1; this.onopen?.(); });
+    }
+    send(payload: string) { this.sent.push(JSON.parse(payload)); }
+    close(code?: number, reason?: string) {
+      if (this.readyState === 3) return;
+      this.readyState = 3; this.closed = { code, reason };
+      queueMicrotask(() => this.onclose?.({ code: code ?? 1005, reason: reason ?? '' }));
+    }
+    server(message: unknown) { this.onmessage?.({ data: JSON.stringify(message) }); }
+  }
+  runtime.WebSocket = Socket;
+  runtime.window = { setTimeout, clearTimeout, setInterval, clearInterval };
+  const audio = { captured: null as null | ((data: Int16Array) => void), isReady: () => true, initialize: async () => {}, startCapture: async (cb: (data: Int16Array) => void) => { audio.captured = cb; }, stopCapture: () => { audio.captured = null; }, getWaveformData: () => null, getVolume: () => 0, getOutputVolume: () => 0 };
+  runtime.geminiTestAudio = audio;
+  return {
+    sockets, audio,
+    restore() { runtime.WebSocket = original.WebSocket; runtime.window = original.window; runtime.geminiTestAudio = original.audio; }
+  };
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('GeminiLiveAdapter: setup, transcripts, async tools, interaction status, barge-in and resumption', async () => {
+  const browser = installFakeBrowser();
+  try {
+    const { GeminiLiveAdapter } = await loadBrowserModule('src/lib/voice-adapters/gemini-live-adapter.ts');
+    let tokenCalls = 0;
+    const setup = buildGeminiLiveLockedSetup({ instructions: 'Help', voice: 'Kore', providerConfig: { thinking_level: 'LOW' } });
+    const adapter = new GeminiLiveAdapter(
+      { model: 'gemini-4-live', voice: 'Kore', instructions: 'Help', temperature: 0.7, max_response_output_tokens: 1024, voice_provider: 'gemini_live', voice_provider_config: { thinking_level: 'LOW' } },
+      { getToken: async () => ({ token: `auth_tokens/t${++tokenCalls}`, ws_url: `wss://gemini.test/ws?access_token=t${tokenCalls}`, expires_at: null, model: 'gemini-4-live', setup, thinking_level: 'LOW', proactive_video: false }) }
+    );
+    const events: any[] = [];
+    for (const type of ['connected', 'speech.started', 'speech.stopped', 'transcript.delta', 'transcript.done', 'response.created', 'audio.delta', 'audio.done', 'response.done', 'function_call', 'interruption', 'agent_state', 'error', 'disconnected']) {
+      adapter.on(type, (event: any) => events.push({ type, ...event }));
+    }
+
+    const connecting = adapter.connect();
+    await flush();
+    const first = browser.sockets[0];
+    assert.equal(first.url, 'wss://gemini.test/ws?access_token=t1');
+    assert.equal(first.sent[0].setup.model, 'models/gemini-4-live');
+    assert.equal(first.sent[0].setup.tools[0].functionDeclarations[0].behavior, 'NON_BLOCKING');
+    assert.deepEqual(first.sent[0].setup.sessionResumption, {});
+    first.server({ setupComplete: {} });
+    await connecting;
+    assert.ok(adapter.isConnected());
+    assert.ok(events.some((event) => event.type === 'connected'));
+
+    await adapter.startCapture();
+    browser.audio.captured!(new Int16Array([1, -1, 2, -2]));
+    assert.equal(first.sent.at(-1).realtimeInput.audio.mimeType, 'audio/pcm;rate=24000');
+
+    first.server({ serverContent: { inputTranscription: { text: 'Where is ' } } });
+    first.server({ serverContent: { inputTranscription: { text: 'order 7?' } } });
+    first.server({ toolCall: { functionCalls: [{ id: 'call-1', name: 'lookup_order', args: { id: '7' } }] } });
+    first.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] }, outputTranscription: { text: 'Let me check.' }, turnComplete: true, interactionStatus: 'IN_PROGRESS' } });
+
+    const userDone = events.find((event) => event.type === 'transcript.done' && event.role === 'user');
+    assert.equal(userDone.transcript, 'Where is order 7?');
+    const call = events.find((event) => event.type === 'function_call').call;
+    assert.deepEqual(JSON.parse(call.arguments), { id: '7' });
+    assert.ok(events.some((event) => event.type === 'audio.delta' && event.delta === 'AAAA'));
+    assert.equal(events.filter((event) => event.type === 'response.done').length, 0, 'IN_PROGRESS keeps the response open');
+
+    adapter.sendFunctionCallOutput(call.id, { status: 'shipped' });
+    assert.deepEqual(first.sent.at(-1), { toolResponse: { functionResponses: [{ id: 'call-1', name: 'lookup_order', response: { status: 'shipped', scheduling: 'WHEN_IDLE' } }] } });
+    adapter.sendFunctionCallOutput(call.id, { status: 'again' });
+    assert.equal(first.sent.at(-1).toolResponse.functionResponses[0].response.status, 'shipped', 'each call is answered once');
+
+    first.server({ serverContent: { outputTranscription: { text: ' It shipped.' } }, usageMetadata: { promptTokenCount: 30, responseTokenCount: 12, totalTokenCount: 42 } });
+    first.server({ serverContent: { turnComplete: true, interactionStatus: 'IDLE' } });
+    const done = events.filter((event) => event.type === 'response.done');
+    assert.equal(done.length, 1);
+    assert.deepEqual(done[0].response.usage, { input_tokens: 30, output_tokens: 12, total_tokens: 42 });
+    const assistantDone = events.filter((event) => event.type === 'transcript.done' && event.role === 'assistant').map((event) => event.transcript);
+    assert.deepEqual(assistantDone, ['Let me check.', 'It shipped.']);
+
+    // Barge-in: audio after `interrupted` is dropped for the rest of that turn.
+    first.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'BBBB' } }] } } });
+    first.server({ serverContent: { interrupted: true } });
+    first.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'CCCC' } }] } } });
+    assert.ok(events.some((event) => event.type === 'interruption'));
+    assert.ok(!events.some((event) => event.type === 'audio.delta' && event.delta === 'CCCC'));
+    first.server({ serverContent: { turnComplete: true } });
+
+    // Mid-session context goes through contextUpdate, never as a spoken user turn.
+    adapter.sendSystemMessage('Caller is a VIP.');
+    assert.match(first.sent.at(-1).contextUpdate.systemInstruction.parts[0].text, /Help[\s\S]*Caller is a VIP\./);
+
+    // goAway: a fresh token and socket, resuming with the latest handle.
+    first.server({ sessionResumptionUpdate: { newHandle: 'handle-9', resumable: true } });
+    first.server({ goAway: { timeLeft: '5s' } });
+    await flush(); await flush();
+    const second = browser.sockets[1];
+    assert.equal(tokenCalls, 2);
+    assert.deepEqual(second.sent[0].setup.sessionResumption, { handle: 'handle-9' });
+    second.server({ setupComplete: {} });
+    await flush();
+    assert.equal(events.filter((event) => event.type === 'connected').length, 1, 'resumption is transparent');
+    assert.ok(!events.some((event) => event.type === 'disconnected'));
+    browser.audio.captured!(new Int16Array([5, 6]));
+    assert.ok(second.sent.at(-1).realtimeInput.audio, 'mic keeps flowing to the resumed session');
+
+    adapter.stopCapture();
+    assert.deepEqual(second.sent.at(-1), { realtimeInput: { audioStreamEnd: true } });
+    adapter.disconnect();
+    assert.equal(second.closed?.code, 1000);
+    assert.ok(events.some((event) => event.type === 'disconnected' && event.reason === 'user'));
+  } finally {
+    browser.restore();
+  }
+});
+
+test('GeminiLiveAdapter surfaces a rejected setup as a connect error', async () => {
+  const browser = installFakeBrowser();
+  try {
+    const { GeminiLiveAdapter } = await loadBrowserModule('src/lib/voice-adapters/gemini-live-adapter.ts');
+    const adapter = new GeminiLiveAdapter(
+      { model: 'gemini-4-live', voice: 'Puck', instructions: '', temperature: 0.7, max_response_output_tokens: 1024 },
+      { getToken: async () => ({ token: 't', ws_url: 'wss://gemini.test/ws', expires_at: null, model: 'gemini-4-live', setup: { model: 'models/gemini-4-live' } }) }
+    );
+    const connecting = adapter.connect();
+    await flush();
+    browser.sockets[0].close(1007, 'Invalid voice');
+    await assert.rejects(connecting, /rejected the session setup: Invalid voice/);
+  } finally {
+    browser.restore();
+  }
+});
+
+test('GeminiTranslationStream: 100 ms chunks, live captions, finals, floor handover and fatal close', async () => {
+  const browser = installFakeBrowser();
+  try {
+    const { GeminiTranslationStream } = await loadBrowserModule('src/lib/gemini-translation-client.ts');
+    const setup = buildGeminiTranslateSetup({ targetLanguage: 'hi', voice: 'Puck' });
+    const states: string[] = [];
+    const messages: any[] = [];
+    const stream = new GeminiTranslationStream(
+      async () => ({ token: 't', ws_url: 'wss://gemini.test/translate', expires_at: null, model: 'gemini-4-live-translate', setup }),
+      { onState: (state: string) => states.push(state), onMessage: (message: any) => messages.push(message) }
+    );
+    const connecting = stream.connect();
+    await connecting;
+    await flush();
+    const socket = browser.sockets[0];
+    assert.equal(socket.sent[0].setup.generationConfig.translationConfig.targetLanguageCode, 'hi');
+    stream.pushPcm(new Int16Array(800)); // queued while connecting
+    socket.server({ setupComplete: {} });
+    assert.equal(stream.state, 'live');
+    stream.pushPcm(new Int16Array(800));
+    const audio = socket.sent.filter((message) => message.realtimeInput?.audio);
+    assert.equal(audio.length, 1, '1,600 samples = one 100 ms chunk at 16 kHz');
+    assert.equal(audio[0].realtimeInput.audio.mimeType, 'audio/pcm;rate=16000');
+
+    socket.server({ serverContent: { inputTranscription: { text: 'How are ' } } });
+    socket.server({ serverContent: { inputTranscription: { text: 'you?' }, outputTranscription: { text: 'आप कैसे' } } });
+    socket.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] }, outputTranscription: { text: ' हैं?' } } });
+    socket.server({ serverContent: { turnComplete: true } });
+    assert.deepEqual(messages.filter((message) => message.message_type !== 'audio').map((message) => [message.message_type, message.text]), [
+      ['partial_transcript', 'How are'],
+      ['partial_transcript', 'How are you?'],
+      ['partial_translation', 'आप कैसे'],
+      ['partial_translation', 'आप कैसे हैं?'],
+      ['final_transcript', 'How are you?'],
+      ['translation', 'आप कैसे हैं?']
+    ]);
+    assert.deepEqual(messages.find((message) => message.message_type === 'audio'), { message_type: 'audio', data: 'AAAA', sample_rate: 24000 });
+
+    stream.pushPcm(new Int16Array(100));
+    stream.flushWithSilence();
+    assert.deepEqual(socket.sent.at(-1), { realtimeInput: { audioStreamEnd: true } });
+    assert.equal(socket.sent.at(-2).realtimeInput.audio.mimeType, 'audio/pcm;rate=16000');
+
+    socket.onclose?.({ code: 1008, reason: 'API key not valid' });
+    assert.equal(stream.state, 'error');
+    assert.equal(stream.fatal, true);
+    assert.deepEqual(states.slice(0, 2), ['connecting', 'live']);
+  } finally {
+    browser.restore();
+  }
+});

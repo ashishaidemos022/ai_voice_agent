@@ -1,0 +1,130 @@
+# Gemini 4 Live and Gemini 4 Live Translate
+
+Google announced both models on Dec 2, 2026 ([blog post](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/)). They run on the Gemini Live API (`v1beta`) and are built into the app in two places:
+
+| Feature | Model | Where |
+| --- | --- | --- |
+| Voice agent provider | `gemini-4-live` | Settings → Voice provider → **Gemini 4 Live (direct)** |
+| Conversation translation | `gemini-4-live-translate` | **Live Translation** → engine **Gemini 4 Live Translate** (default) |
+
+One Google AI (Gemini) API key powers both. It is stored as provider `google` in `va_provider_keys` and saved from the Gemini section of the agent settings.
+
+## Gemini 4 Live voice agents
+
+Gemini 4 Live is a native-audio model. One session hears the caller, reasons, calls tools and speaks. There is no separate speech-to-text or text-to-speech stage.
+
+Settings (in `va_agent_configs.voice_provider_config` unless noted):
+
+| Setting | Field | Sent as |
+| --- | --- | --- |
+| Voice | `voice` column | `generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` |
+| Thinking level | `thinking_level` (`MINIMAL`, `LOW`, `MEDIUM` or `HIGH`) | `generationConfig.thinkingConfig.thinkingLevel` |
+| Speech accent | `speech_language` (e.g. `en-IN`) | `generationConfig.speechConfig.languageCode` |
+| Proactive video | `proactive_video` | `setup.proactivity { proactiveAudio: true, proactiveVideo: true }` |
+| Turn detection | `turn_detection_*` columns | `realtimeInputConfig.automaticActivityDetection` |
+
+### Voices
+
+The picker loads the full preset catalogue (2,000+ voices) from `GET /v1beta/voices?type=prebuilt` through the edge function. If that call fails, it falls back to the 30 core voices.
+
+### Tools
+
+The agent's selected MCP, webhook and client tools become `functionDeclarations`, using `parametersJsonSchema`.
+- At **minimal** thinking, tools are `BLOCKING`.
+- Above minimal, tools are `NON_BLOCKING`, as Gemini 4 Live requires. Results go back with `scheduling: WHEN_IDLE`, so the model acknowledges the caller right away and speaks the result once the tool finishes.
+- A turn ends on `serverContent.interactionStatus: IDLE`, not on `turnComplete`, because a turn can complete while asynchronous tool work is still running.
+
+### Barge-in
+
+`serverContent.interrupted` flushes playback, and the rest of that turn's audio is dropped.
+
+### Mid-session context
+
+RAG context and other system notes are sent as `contextUpdate.systemInstruction`, combined with the agent's own instructions. They are never sent as a spoken user turn.
+
+### Long sessions
+
+- Sliding-window context compression is always on. It lifts the 15-minute audio cap and the 2-minute audio+video cap.
+- On `goAway`, or on an unexpected drop, the adapter mints a new single-use token. It reconnects with the latest `sessionResumptionUpdate.newHandle`, and the conversation continues without the UI noticing.
+
+### Proactive video
+
+While the mic is on, the camera is sampled at 1 frame per second (640 px JPEG) and sent as `realtimeInput.video`. Gemini can then speak up when the scene changes. This raises cost.
+
+### Not yet supported
+
+- **Voice embeds:** `voice-ephemeral-key` rejects a Gemini preset with a clear error.
+- **Shared-memory routed voice:** Gemini manages its own conversation, like ElevenLabs Agents and PersonaPlex.
+
+## Gemini 4 Live Translate
+
+- The Live Translation page runs one translate stream per direction, as it does with ElevenLabs. Each stream has its own `translationConfig.targetLanguageCode`, which is the listener's language.
+- The **source language is auto-detected**, so each person picks only the language they want to hear. The language list is the model's 70+ documented targets, including variants such as `zh-Hans`, `zh-Hant`, `pt-BR` and `pt-PT`.
+- Captions come from the transcriptions:
+  - `inputTranscription` is the live source caption.
+  - `outputTranscription` is the live translation caption.
+  - Both become final captions on `turnComplete`, and also when the speaker hands over the floor (`audioStreamEnd`).
+- Audio goes in as 16 kHz PCM16 in 100 ms chunks. Translated speech comes back at 24 kHz.
+- **Repeat speech already in the target language** maps to `echoTargetLanguage`.
+- Gemini preserves each speaker's voice. The voice you pick is the preset it uses otherwise.
+- Translate does not support tools, thinking, text input or custom (`voice_…`) voices. The broker never sends them.
+
+## Architecture
+
+```
+Browser ──POST functions/v1/gemini-live (Supabase JWT)──▶ edge fn `gemini-live`
+        │   agent_token: agent must belong to the caller and use gemini_live
+        │   translate_token: target language validated against the documented list
+        │   voices: prebuilt catalogue
+        │                      └─ POST v1beta/auth_tokens (x-goog-api-key, server-side only)
+        ◀── { token: auth_tokens/…, ws_url, setup } ──
+Browser ══ wss …/BidiGenerateContentConstrained?access_token=… ══▶ Gemini Live API
+```
+
+There is no proxy hop. The user's key never leaves the edge function. Each token:
+- opens **one** session (`uses: 1`) and must be used within 2 minutes;
+- locks every field the server built (`fieldMask`): model, voice, thinking, instructions, transcription, proactivity, translation target. A leaked token can only open the session the server approved.
+
+The browser adds only `tools` and `sessionResumption` on top of that setup.
+
+| File | Role |
+| --- | --- |
+| `shared/gemini-live.ts` | Models, voices, languages, setup builders, token body, field mask, message parsing and builders |
+| `supabase/functions/gemini-live/index.ts` | Token broker and voice catalogue |
+| `src/lib/gemini-live-client.ts` | Calls the broker |
+| `src/lib/voice-adapters/gemini-live-adapter.ts` | `VoiceAdapter` for Gemini 4 Live (AudioManager capture and playback at 24 kHz) |
+| `src/lib/gemini-translation-client.ts` | `GeminiTranslationStream`, same surface as the ElevenLabs `TranslationStream` |
+| `supabase/migrations/20261209120000_add_gemini_live_voice_provider.sql` | Adds the `google` key provider and the `gemini_live` voice provider, and updates the key-ownership trigger |
+
+## Deploy
+
+1. Apply the migration (`supabase db push`, or run the SQL file).
+2. Deploy the broker. It checks the user JWT itself, like `elevenlabs-translation`:
+   ```sh
+   supabase functions deploy gemini-live --no-verify-jwt
+   supabase functions deploy voice-ephemeral-key   # Gemini embed guard
+   ```
+3. Deploy the web app. Pushing `main` does this.
+
+No new secrets are needed. Each user's Google AI key is read from `va_provider_keys`.
+
+Optional function env vars:
+
+| Variable | Default |
+| --- | --- |
+| `GEMINI_API_BASE_URL` | `https://generativelanguage.googleapis.com` |
+| `GEMINI_LIVE_API_VERSION` | `v1beta` (the docs list ephemeral tokens under v1beta; the SDK still warns v1alpha, so this switch is kept) |
+| `GEMINI_WS_BASE_URL` | the API base URL with a `wss` scheme |
+
+## Verify
+
+- `npm run test:gemini-live` covers:
+  - setup, token and field-mask building, matching what `@google/genai` serializes;
+  - message parsing;
+  - the adapter against a scripted Live API: transcripts, asynchronous tools, `interactionStatus`, barge-in, `goAway` resumption and a rejected setup;
+  - the translate stream: chunking, live and final captions, floor handover and fatal close.
+- `GEMINI_API_KEY=… npm run smoke:gemini-live -- --voice Kore --target hi` runs the real path end to end:
+  1. Mints locked tokens.
+  2. Has Gemini 4 Live speak a sentence.
+  3. Feeds that speech into Gemini 4 Live Translate.
+  4. Prints which transcription field carried the source and which carried the translation.

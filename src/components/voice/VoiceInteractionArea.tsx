@@ -15,6 +15,7 @@ import {
 import { AgentState } from '../../lib/realtime-client';
 import { isGPTLiveModel, OPENAI_MODELS } from '../../../shared/openai-models';
 import { normalizeXAIVoice, normalizeXAIVoiceModel } from '../../../shared/xai-voice-models';
+import { GEMINI_LIVE_MODELS } from '../../../shared/gemini-live';
 import { elevenLabsRealtimeLabel, effectiveElevenLabsRealtimeModel } from '../../../shared/elevenlabs-realtime-models';
 import type { RealtimeConfig } from '../../types/voice-agent';
 import type { VoiceMetricsSnapshot, VoiceTurnMetric } from '../../lib/voice-metrics';
@@ -144,6 +145,43 @@ function runtimeProfile(config: RealtimeConfig): RuntimeProfile {
   const provider = config.voice_provider ?? 'openai_realtime';
   const providerConfig = config.voice_provider_config || {};
   const silenceMs = config.turn_detection?.silence_duration_ms ?? 700;
+
+  if (provider === 'gemini_live') {
+    const thinking = `${providerConfig.thinking_level || 'MINIMAL'}`.toLowerCase();
+    return {
+      provider: 'Google',
+      architecture: 'Gemini 4 Live · native audio',
+      summary: providerConfig.proactive_video
+        ? 'One native-audio Gemini session hears, sees the camera, reasons, calls tools, and speaks; it can speak up when the scene changes.'
+        : 'One native-audio Gemini session hears, reasons, calls tools, and speaks, with built-in barge-in.',
+      transport: 'WebSocket · single-use ephemeral token',
+      audio: `PCM 24 kHz in/out${providerConfig.proactive_video ? ' · camera 1 fps' : ''}`,
+      turnTaking: config.turn_detection ? `Gemini automatic activity detection · ${silenceMs} ms silence` : 'Gemini automatic activity detection',
+      stages: [
+        {
+          label: 'Listening',
+          model: GEMINI_LIVE_MODELS.live,
+          detail: 'Native audio understanding with live transcription',
+          icon: Mic,
+          accent: 'text-cyan-200'
+        },
+        {
+          label: 'Reasoning',
+          model: GEMINI_LIVE_MODELS.live,
+          detail: `Thinking ${thinking} · ${thinking === 'minimal' ? 'blocking' : 'asynchronous'} tool calls`,
+          icon: BrainCircuit,
+          accent: 'text-violet-200'
+        },
+        {
+          label: 'Native speech output',
+          model: GEMINI_LIVE_MODELS.live,
+          detail: `Gemini voice · ${config.voice || 'Puck'}`,
+          icon: AudioWaveform,
+          accent: 'text-amber-200'
+        }
+      ]
+    };
+  }
 
   if (provider === 'xai_realtime') {
     return {

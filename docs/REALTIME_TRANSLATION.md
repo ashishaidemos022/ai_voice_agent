@@ -1,5 +1,7 @@
 # Live Translation (ElevenLabs Realtime Translation)
 
+> The page now has two engines. **Gemini 4 Live Translate** is the default; see [GEMINI_LIVE.md](GEMINI_LIVE.md). This document covers the ElevenLabs engine.
+
 Two people talk, each speaking their own language and hearing the other in theirs. The translation plays in a natural ElevenLabs voice. The feature is built on the
 [Realtime Translation WebSocket](https://elevenlabs.io/docs/api-reference/realtime-translation/v-1-translation-realtime)
 (`GET /v1/translation/realtime`). That API is in **alpha and only open to ElevenLabs enterprise workspaces**.

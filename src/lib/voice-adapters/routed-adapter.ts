@@ -48,8 +48,8 @@ export async function createRoutedVoiceAdapter(agentId: string, sessionId: strin
   if (!preset) throw new Error('Selected agent configuration is unavailable.');
   const config = configPresetToRealtimeConfig(preset);
   const provider = config.voice_provider || 'openai_realtime';
-  if (provider === 'elevenlabs_agent' || provider === 'personaplex') {
-    throw new Error(`${provider === 'elevenlabs_agent' ? 'ElevenLabs Agent' : 'PersonaPlex'} manages its own conversation. Shared memory and dynamic routing are not connected to this hosted adapter. Use Native voice to keep its configured voice and behavior, or select an OpenAI, xAI, or ElevenLabs TTS provider for shared routing.`);
+  if (provider === 'elevenlabs_agent' || provider === 'personaplex' || provider === 'gemini_live') {
+    throw new Error(`${provider === 'elevenlabs_agent' ? 'ElevenLabs Agent' : provider === 'gemini_live' ? 'Gemini 4 Live' : 'PersonaPlex'} manages its own conversation. Shared memory and dynamic routing are not connected to this hosted adapter. Use Native voice to keep its configured voice and behavior, or select an OpenAI, xAI, or ElevenLabs TTS provider for shared routing.`);
   }
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new Error('Sign in to start live voice.');

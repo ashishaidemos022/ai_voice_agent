@@ -97,6 +97,7 @@ export function VoiceEmbedPanel({ agentConfigId, agentName }: VoiceEmbedPanelPro
   const voiceProvider = (agentPreset?.voice_provider ?? 'openai_realtime') as
     | 'openai_realtime'
     | 'xai_realtime'
+    | 'gemini_live'
     | 'personaplex'
     | 'elevenlabs_tts'
     | 'elevenlabs_agent';
@@ -105,6 +106,7 @@ export function VoiceEmbedPanel({ agentConfigId, agentName }: VoiceEmbedPanelPro
     if (!agentPreset) return null;
     if (voiceProvider === 'openai_realtime') return agentPreset.voice || 'alloy';
     if (voiceProvider === 'xai_realtime') return agentPreset.voice || 'eve';
+    if (voiceProvider === 'gemini_live') return agentPreset.voice || 'Puck';
     if (voiceProvider === 'elevenlabs_agent') return agentPreset.voice_provider_config?.agent_id || null;
     return agentPreset.voice_id || null;
   }, [agentPreset, voiceProvider]);
@@ -415,6 +417,8 @@ export function VoiceEmbedPanel({ agentConfigId, agentName }: VoiceEmbedPanelPro
                       ? 'OpenAI (Realtime)'
                       : voiceProvider === 'xai_realtime'
                         ? 'Grok Voice (direct)'
+                      : voiceProvider === 'gemini_live'
+                        ? 'Gemini 4 Live (direct)'
                       : voiceProvider === 'elevenlabs_agent'
                         ? 'ElevenLabs Agent (direct)'
                       : voiceProvider === 'elevenlabs_tts'
@@ -437,7 +441,7 @@ export function VoiceEmbedPanel({ agentConfigId, agentName }: VoiceEmbedPanelPro
                       ? 'agent_id'
                       : voiceProvider === 'elevenlabs_tts'
                         ? 'voice_id'
-                        : voiceProvider === 'xai_realtime'
+                        : voiceProvider === 'xai_realtime' || voiceProvider === 'gemini_live'
                           ? 'voice'
                           : 'persona_voice_id'}:{' '}
                     {agentVoiceLabel || 'Missing'}
@@ -445,6 +449,11 @@ export function VoiceEmbedPanel({ agentConfigId, agentName }: VoiceEmbedPanelPro
                   {!agentVoiceLabel && (
                     <p className="text-xs text-rose-300">
                       Missing provider identifier on the preset. Configure it in Agent Settings.
+                    </p>
+                  )}
+                  {voiceProvider === 'gemini_live' && (
+                    <p className="text-xs text-amber-200">
+                      Gemini 4 Live agents run in the workspace only for now. Embeds of this preset will show an error until embed support ships.
                     </p>
                   )}
                 </div>
