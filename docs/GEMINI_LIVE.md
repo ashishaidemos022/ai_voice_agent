@@ -38,18 +38,29 @@ The agent's selected MCP, webhook and client tools become `functionDeclarations`
 
 `serverContent.interrupted` flushes playback, and the rest of that turn's audio is dropped.
 
-### Mid-session context
+### Mid-session context and workspace RAG
 
-RAG context and other system notes are sent as `contextUpdate.systemInstruction`, combined with the agent's own instructions. They are never sent as a spoken user turn.
+- RAG context and other system notes are sent as `contextUpdate.systemInstruction`, combined with the agent's own instructions. They are never sent as a spoken user turn.
+- Agents in `guardrail` RAG mode get the same knowledge-base refusal sentence as the OpenAI path.
+- Workspace RAG and policy routing cancel the native answer while the user's transcript is being published.
+  - The adapter opens the model turn first, so that cancel mutes this turn.
+  - After the knowledge arrives, `requestResponse` sends a one-line text nudge, and Gemini answers with the new context.
+  - The cancelled turn's opening audio is dropped locally, because the Live API has no cancel message.
 
 ### Long sessions
 
 - Sliding-window context compression is always on. It lifts the 15-minute audio cap and the 2-minute audio+video cap.
 - On `goAway`, or on an unexpected drop, the adapter mints a new single-use token. It reconnects with the latest `sessionResumptionUpdate.newHandle`, and the conversation continues without the UI noticing.
+- After more than 3 resumptions within 60 s, the adapter ends the call with an error instead of looping.
 
 ### Proactive video
 
 While the mic is on, the camera is sampled at 1 frame per second (640 px JPEG) and sent as `realtimeInput.video`. Gemini can then speak up when the scene changes. This raises cost.
+
+### Known gaps
+
+- **Turn-latency metrics:** the Gemini Developer API does not send server VAD edges (`voiceActivity` is Vertex-only), so "user stopped speaking" is taken from the first model output. Receipts and benchmarks therefore understate Gemini's response latency. When the server does send `voiceActivity`, the adapter uses it.
+- **Cost:** `usageMetadata` token counts go to the usage dashboard. There is no `gemini-4-live` price entry, because the announcement gives no pricing, so cost shows as unavailable.
 
 ### Not yet supported
 
@@ -128,3 +139,6 @@ Optional function env vars:
   2. Has Gemini 4 Live speak a sentence.
   3. Feeds that speech into Gemini 4 Live Translate.
   4. Prints which transcription field carried the source and which carried the translation.
+  5. Runs a `LOW` thinking session that makes a real tool call, sends a `toolResponse` and a `contextUpdate`, and prints `usageMetadata` over two turns, so you can see whether counts are per turn or cumulative.
+
+  If `auth_tokens` returns 404 on v1beta, the script retries on v1alpha and says so. In that case, set `GEMINI_LIVE_API_VERSION=v1alpha` on the function.

@@ -13,6 +13,7 @@ import {
   geminiAudioMessage,
   geminiAudioStreamEndMessage,
   geminiContextUpdateMessage,
+  geminiSystemInstruction,
   geminiTextMessage,
   geminiToolResponseMessage,
   geminiVideoMessage,
@@ -66,6 +67,9 @@ export class GeminiLiveAdapter implements VoiceAdapter {
   private toolNames = new Map<string, string>();
   private contextNotes: string[] = [];
   private notesSinceLastTurn = false;
+  private modelTurnOpen = false;
+  private speechStoppedEmitted = false;
+  private resumeAttempts: number[] = [];
 
   // Proactive video
   private videoStream: MediaStream | null = null;
@@ -118,6 +122,7 @@ export class GeminiLiveAdapter implements VoiceAdapter {
       socket.onopen = () => {
         socket.send(buildGeminiSetupMessage(token.setup, {
           functionDeclarations: declarations,
+          resumable: true,
           resumptionHandle: this.resumptionHandle
         }));
       };
@@ -172,6 +177,14 @@ export class GeminiLiveAdapter implements VoiceAdapter {
   /** Reconnects with the latest resumption handle; the conversation continues server-side. */
   private async resume(reason: string): Promise<void> {
     if (this.resuming || this.closedByClient) return;
+    // A server that keeps dropping the session must not trap us in a reconnect loop.
+    const now = Date.now();
+    this.resumeAttempts = [...this.resumeAttempts.filter((at) => now - at < 60_000), now];
+    if (this.resumeAttempts.length > 3) {
+      this.emit('error', { type: 'error', error: 'Gemini Live keeps dropping the session; please start a new call.' });
+      this.disconnect();
+      return;
+    }
     console.info('[GeminiLiveAdapter] resuming session', reason);
     this.resuming = true;
     const previous = this.socket;
@@ -335,7 +348,7 @@ export class GeminiLiveAdapter implements VoiceAdapter {
 
   private sendInstructions(): void {
     if (!this.isConnected()) return;
-    const base = this.config.instructions?.trim() || '';
+    const base = geminiSystemInstruction(this.config.instructions, this.config.rag_mode);
     const notes = this.contextNotes.length
       ? `\n\nAdditional context for this conversation (most recent last):\n${this.contextNotes.map((note) => `- ${note}`).join('\n')}`
       : '';
@@ -348,25 +361,51 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     const itemId = this.userItemId;
     this.userItemId = null;
     this.userText = '';
-    emitBenchmarkEvent('vad.speech_stopped', { provider: 'gemini_live' });
-    this.emit('speech.stopped', { type: 'speech.stopped' });
+    if (!this.speechStoppedEmitted) {
+      emitBenchmarkEvent('vad.speech_stopped', { provider: 'gemini_live' });
+      this.emit('speech.stopped', { type: 'speech.stopped' });
+    }
+    this.speechStoppedEmitted = false;
     if (transcript) {
       emitBenchmarkEvent('transcript.user_final', { transcript, provider: 'gemini_live' });
       this.emit('transcript.done', { type: 'transcript.done', transcript, role: 'user', itemId });
     }
   }
 
-  private beginResponse(): void {
-    if (this.responseActive) return;
-    this.finalizeUserTurn();
-    this.responseActive = true;
-    this.responseInterrupted = false;
-    this.suppressAudio = false;
+  private beginUserUtterance(): void {
+    if (this.userItemId) return;
+    // A new user utterance. If the model was mid-answer this is a barge-in; Gemini follows up
+    // with serverContent.interrupted. Context notes from the previous turn are now consumed.
+    this.userItemId = `gemini-user-${crypto.randomUUID()}`;
+    this.userText = '';
+    this.speechStoppedEmitted = false;
     this.notesSinceLastTurn = false;
-    this.assistantItemId = `gemini-${crypto.randomUUID()}`;
-    this.assistantText = '';
-    emitBenchmarkMilestone('response.created', { response_id: this.assistantItemId, provider: 'gemini_live' });
-    this.emit('response.created', { type: 'response.created', id: this.assistantItemId });
+    this.emit('speech.started', { type: 'speech.started' });
+    emitBenchmarkMilestone('vad.speech_started', { provider: 'gemini_live' });
+  }
+
+  /**
+   * Called on each model output. The first output of a model turn opens it: the response is
+   * marked active BEFORE the user's final transcript is published, because listeners (RAG and
+   * policy routing) may synchronously cancel, and that cancel must apply to this turn. A
+   * response spans several model turns while async tool work keeps the interaction going.
+   * Returns false when this turn's output is being dropped.
+   */
+  private openModelTurn(): boolean {
+    if (!this.modelTurnOpen) {
+      this.modelTurnOpen = true;
+      this.assistantItemId = `gemini-${crypto.randomUUID()}`;
+      this.assistantText = '';
+      if (!this.responseActive) {
+        this.responseActive = true;
+        this.responseInterrupted = false;
+        this.suppressAudio = false;
+        emitBenchmarkMilestone('response.created', { response_id: this.assistantItemId, provider: 'gemini_live' });
+        this.emit('response.created', { type: 'response.created', id: this.assistantItemId });
+      }
+      this.finalizeUserTurn();
+    }
+    return !this.suppressAudio;
   }
 
   private finishAssistantTranscript(): void {
@@ -378,6 +417,7 @@ export class GeminiLiveAdapter implements VoiceAdapter {
   }
 
   private finishResponse(): void {
+    this.modelTurnOpen = false;
     if (!this.responseActive) return;
     this.finishAssistantTranscript();
     this.emit('audio.done', { type: 'audio.done' });
@@ -397,22 +437,24 @@ export class GeminiLiveAdapter implements VoiceAdapter {
 
   private handleServerEvent(event: GeminiServerEvent): void {
     switch (event.type) {
-      case 'input_transcript':
-      case 'input_transcript_interim': {
-        if (!this.userItemId) {
-          // A new user utterance. If the model was mid-answer this is a barge-in; Gemini
-          // follows up with serverContent.interrupted.
-          this.userItemId = `gemini-user-${crypto.randomUUID()}`;
-          this.userText = '';
-          this.emit('speech.started', { type: 'speech.started' });
-          emitBenchmarkMilestone('vad.speech_started', { provider: 'gemini_live' });
+      case 'activity_start':
+        this.beginUserUtterance();
+        break;
+      case 'activity_end':
+        if (this.userItemId && !this.speechStoppedEmitted) {
+          this.speechStoppedEmitted = true;
+          emitBenchmarkEvent('vad.speech_stopped', { provider: 'gemini_live' });
+          this.emit('speech.stopped', { type: 'speech.stopped' });
         }
+        break;
+      case 'input_transcript':
+      case 'input_transcript_interim':
+        this.beginUserUtterance();
         if (event.type === 'input_transcript') {
           this.userText += event.text;
           this.emit('transcript.delta', { type: 'transcript.delta', delta: event.text, role: 'user', itemId: this.userItemId });
         }
         break;
-      }
       case 'interrupted':
         emitBenchmarkEvent('interruption.requested', { provider: 'gemini_live' });
         this.responseInterrupted = true;
@@ -422,15 +464,13 @@ export class GeminiLiveAdapter implements VoiceAdapter {
         this.emitAgentState('interrupted', 'gemini-barge-in');
         break;
       case 'audio':
-        if (this.suppressAudio && this.responseActive) break;
-        this.beginResponse();
+        if (!this.openModelTurn()) break;
         emitBenchmarkMilestone('audio.first_chunk', { source: 'gemini_live' });
         this.emitAgentState('speaking');
         this.emit('audio.delta', { type: 'audio.delta', delta: event.data });
         break;
       case 'output_transcript':
-        if (this.suppressAudio && this.responseActive) break;
-        this.beginResponse();
+        if (!this.openModelTurn()) break;
         emitBenchmarkMilestone('response.first_text', { provider: 'gemini_live' });
         this.assistantText += event.text;
         this.emit('transcript.delta', { type: 'transcript.delta', delta: event.text, role: 'assistant', itemId: this.assistantItemId });
@@ -440,7 +480,7 @@ export class GeminiLiveAdapter implements VoiceAdapter {
         // outputTranscription, so these are ignored to avoid duplicates.
         break;
       case 'tool_call':
-        this.beginResponse();
+        this.openModelTurn();
         this.emitAgentState('thinking', 'gemini-tool-call');
         for (const call of event.calls) {
           this.toolNames.set(call.id, call.name);
@@ -458,11 +498,15 @@ export class GeminiLiveAdapter implements VoiceAdapter {
         if (event.status === 'IDLE') this.finishResponse();
         break;
       case 'turn_complete':
-        // With thinking above MINIMAL, turnComplete can arrive while async tool work is still
-        // running; interactionStatus IDLE then closes the response instead.
-        if (this.userItemId && !this.responseActive) this.finalizeUserTurn();
+        // The caller spoke but the model produced nothing this turn (e.g. proactive silence).
+        if (this.userItemId && !this.modelTurnOpen) this.finalizeUserTurn();
+        this.finishAssistantTranscript();
+        this.modelTurnOpen = false;
+        // A cancelled or interrupted turn is over; the next model turn plays normally.
+        this.suppressAudio = false;
+        // With thinking above MINIMAL a turn can complete while async tool work is still
+        // running (interactionStatus IN_PROGRESS); IDLE then closes the response.
         if (!this.interactionInProgress) this.finishResponse();
-        else this.finishAssistantTranscript();
         break;
       case 'generation_complete':
         break;

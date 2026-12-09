@@ -153,6 +153,8 @@ export type GeminiToolSchema = {
 
 export type GeminiLiveAgentInput = {
   instructions?: string | null;
+  /** 'guardrail' adds the same knowledge-base refusal rule the OpenAI realtime path uses. */
+  ragMode?: string | null;
   voice?: string | null;
   providerConfig?: GeminiLiveProviderConfig | null;
   /** Silence before the model's turn ends; maps to automaticActivityDetection.silenceDurationMs. */
@@ -162,6 +164,15 @@ export type GeminiLiveAgentInput = {
 };
 
 type Json = Record<string, unknown>;
+
+export const GEMINI_RAG_GUARDRAIL_INSTRUCTION = 'If relevant knowledge from the approved knowledge base is unavailable, respond with "I do not have enough knowledge to answer that yet."';
+
+/** The agent's system instruction, with the knowledge guardrail when the agent uses it. */
+export function geminiSystemInstruction(instructions: string | null | undefined, ragMode?: string | null): string {
+  const base = `${instructions ?? ''}`.trim();
+  if (ragMode !== 'guardrail') return base;
+  return base ? `${base}\n\n${GEMINI_RAG_GUARDRAIL_INSTRUCTION}` : GEMINI_RAG_GUARDRAIL_INSTRUCTION;
+}
 
 /**
  * The part of the Gemini 4 Live setup that the server locks into the ephemeral token:
@@ -187,7 +198,7 @@ export function buildGeminiLiveLockedSetup(input: GeminiLiveAgentInput): Json {
     // Sliding-window compression lifts the 15 min audio / 2 min audio+video session caps.
     contextWindowCompression: { slidingWindow: {} }
   };
-  const instructions = `${input.instructions ?? ''}`.trim();
+  const instructions = geminiSystemInstruction(input.instructions, input.ragMode);
   if (instructions) setup.systemInstruction = { parts: [{ text: instructions }] };
   // Proactive audio is permanently on for Gemini 4 Live (setting it false is an error), so it is
   // only sent alongside proactive video, which requires it.
@@ -215,11 +226,14 @@ export function buildGeminiFunctionDeclarations(tools: GeminiToolSchema[], think
     }));
 }
 
-/** The setup message the browser sends first: locked setup + tools + optional resumption handle. */
-export function buildGeminiSetupMessage(lockedSetup: Json, options: { functionDeclarations?: Json[]; resumptionHandle?: string | null } = {}): string {
+/**
+ * The setup message the browser sends first: locked setup + tools, and (for resumable agent
+ * sessions) sessionResumption with the latest handle so the server issues resumption updates.
+ */
+export function buildGeminiSetupMessage(lockedSetup: Json, options: { functionDeclarations?: Json[]; resumable?: boolean; resumptionHandle?: string | null } = {}): string {
   const setup: Json = { ...lockedSetup };
   if (options.functionDeclarations?.length) setup.tools = [{ functionDeclarations: options.functionDeclarations }];
-  setup.sessionResumption = options.resumptionHandle ? { handle: options.resumptionHandle } : {};
+  if (options.resumable) setup.sessionResumption = options.resumptionHandle ? { handle: options.resumptionHandle } : {};
   return JSON.stringify({ setup });
 }
 
@@ -334,6 +348,8 @@ export type GeminiServerEvent =
   | { type: 'input_transcript_interim'; text: string }
   | { type: 'output_transcript'; text: string }
   | { type: 'interrupted' }
+  | { type: 'activity_start' }
+  | { type: 'activity_end' }
   | { type: 'generation_complete' }
   | { type: 'turn_complete' }
   | { type: 'interaction_status'; status: string }
@@ -365,6 +381,10 @@ export function parseGeminiServerMessage(raw: string): GeminiServerEvent[] {
   if (!message || typeof message !== 'object') return [];
   const events: GeminiServerEvent[] = [];
   if (message.setupComplete) events.push({ type: 'setup_complete' });
+  // Server VAD edges; only some API surfaces send them, so consumers must not depend on them.
+  const activity = message.voiceActivity as Json | undefined;
+  if (activity?.voiceActivityType === 'ACTIVITY_START') events.push({ type: 'activity_start' });
+  if (activity?.voiceActivityType === 'ACTIVITY_END') events.push({ type: 'activity_end' });
   const content = message.serverContent as Json | undefined;
   if (content && typeof content === 'object') {
     const transcription = (value: unknown) => {
@@ -473,6 +493,6 @@ export function geminiToolResponseMessage(id: string, name: string, output: unkn
   } else {
     response = { result: output ?? null };
   }
-  if (scheduling) response.scheduling = scheduling;
-  return JSON.stringify({ toolResponse: { functionResponses: [{ id, name, response }] } });
+  // scheduling is a FunctionResponse field (sibling of response), honoured for NON_BLOCKING calls.
+  return JSON.stringify({ toolResponse: { functionResponses: [scheduling ? { id, name, response, scheduling } : { id, name, response }] } });
 }

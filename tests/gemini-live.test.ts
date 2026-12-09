@@ -46,6 +46,8 @@ test('Gemini 4 Live locked setup carries model, voice, thinking, proactivity and
   assert.equal('thinkingConfig' in minimal.generationConfig, false, 'MINIMAL is the default and is omitted');
   assert.equal('proactivity' in minimal, false, 'proactive audio is always on and must not be set false');
   assert.equal('systemInstruction' in minimal, false);
+  const guarded = buildGeminiLiveLockedSetup({ instructions: 'Answer from the policy docs.', ragMode: 'guardrail' }) as any;
+  assert.match(guarded.systemInstruction.parts[0].text, /^Answer from the policy docs\.\n\nIf relevant knowledge .* answer that yet\."$/);
   assert.equal(normalizeGeminiThinkingLevel('medium'), 'MEDIUM');
   assert.equal(normalizeGeminiThinkingLevel('XHIGH'), 'MINIMAL');
   assert.equal(normalizeGeminiVoice(' Sulafat '), 'Sulafat');
@@ -62,10 +64,11 @@ test('tools are BLOCKING at minimal thinking and NON_BLOCKING above it', () => {
   assert.deepEqual(minimal[0].parametersJsonSchema.properties.id, { type: 'string' });
   assert.equal((buildGeminiFunctionDeclarations(tools, 'LOW') as any[])[0].behavior, 'NON_BLOCKING');
 
-  const message = JSON.parse(buildGeminiSetupMessage({ model: 'models/gemini-4-live' }, { functionDeclarations: minimal, resumptionHandle: 'h-1' }));
+  const message = JSON.parse(buildGeminiSetupMessage({ model: 'models/gemini-4-live' }, { functionDeclarations: minimal, resumable: true, resumptionHandle: 'h-1' }));
   assert.equal(message.setup.tools[0].functionDeclarations[0].name, 'lookup_order');
   assert.deepEqual(message.setup.sessionResumption, { handle: 'h-1' });
-  assert.deepEqual(JSON.parse(buildGeminiSetupMessage({ model: 'm' })).setup.sessionResumption, {});
+  assert.deepEqual(JSON.parse(buildGeminiSetupMessage({ model: 'm' }, { resumable: true })).setup.sessionResumption, {});
+  assert.equal('sessionResumption' in JSON.parse(buildGeminiSetupMessage({ model: 'm' })).setup, false, 'resumption is opt-in (not used by translate)');
 });
 
 test('ephemeral token request locks every setup field like @google/genai', () => {
@@ -123,8 +126,10 @@ test('server messages flatten into ordered events', () => {
 });
 
 test('tool responses carry id, name and an object response', () => {
+  // scheduling is a FunctionResponse field, a sibling of response (per @google/genai types).
   assert.deepEqual(JSON.parse(geminiToolResponseMessage('c1', 'lookup_order', '{"status":"shipped"}', 'WHEN_IDLE')),
-    { toolResponse: { functionResponses: [{ id: 'c1', name: 'lookup_order', response: { status: 'shipped', scheduling: 'WHEN_IDLE' } }] } });
+    { toolResponse: { functionResponses: [{ id: 'c1', name: 'lookup_order', response: { status: 'shipped' }, scheduling: 'WHEN_IDLE' }] } });
+  assert.equal('scheduling' in JSON.parse(geminiToolResponseMessage('c1', 'x', {})).toolResponse.functionResponses[0], false);
   assert.deepEqual(JSON.parse(geminiToolResponseMessage('c2', 'count', 3)).toolResponse.functionResponses[0].response, { result: 3 });
   assert.deepEqual(JSON.parse(geminiToolResponseMessage('c3', 'say', 'plain text')).toolResponse.functionResponses[0].response, { result: 'plain text' });
 });
@@ -250,7 +255,7 @@ test('GeminiLiveAdapter: setup, transcripts, async tools, interaction status, ba
     assert.equal(events.filter((event) => event.type === 'response.done').length, 0, 'IN_PROGRESS keeps the response open');
 
     adapter.sendFunctionCallOutput(call.id, { status: 'shipped' });
-    assert.deepEqual(first.sent.at(-1), { toolResponse: { functionResponses: [{ id: 'call-1', name: 'lookup_order', response: { status: 'shipped', scheduling: 'WHEN_IDLE' } }] } });
+    assert.deepEqual(first.sent.at(-1), { toolResponse: { functionResponses: [{ id: 'call-1', name: 'lookup_order', response: { status: 'shipped' }, scheduling: 'WHEN_IDLE' }] } });
     adapter.sendFunctionCallOutput(call.id, { status: 'again' });
     assert.equal(first.sent.at(-1).toolResponse.functionResponses[0].response.status, 'shipped', 'each call is answered once');
 
@@ -331,6 +336,7 @@ test('GeminiTranslationStream: 100 ms chunks, live captions, finals, floor hando
     await flush();
     const socket = browser.sockets[0];
     assert.equal(socket.sent[0].setup.generationConfig.translationConfig.targetLanguageCode, 'hi');
+    assert.equal('sessionResumption' in socket.sent[0].setup, false);
     stream.pushPcm(new Int16Array(800)); // queued while connecting
     socket.server({ setupComplete: {} });
     assert.equal(stream.state, 'live');
@@ -362,6 +368,56 @@ test('GeminiTranslationStream: 100 ms chunks, live captions, finals, floor hando
     assert.equal(stream.state, 'error');
     assert.equal(stream.fatal, true);
     assert.deepEqual(states.slice(0, 2), ['connecting', 'live']);
+  } finally {
+    browser.restore();
+  }
+});
+
+test('GeminiLiveAdapter: a synchronous cancel on the user transcript drops the native answer, and the next turn plays', async () => {
+  const browser = installFakeBrowser();
+  try {
+    const { GeminiLiveAdapter } = await loadBrowserModule('src/lib/voice-adapters/gemini-live-adapter.ts');
+    const adapter = new GeminiLiveAdapter(
+      { model: 'gemini-4-live', voice: 'Puck', instructions: 'Help', temperature: 0.7, max_response_output_tokens: 1024, voice_provider_config: { thinking_level: 'LOW' } },
+      { getToken: async () => ({ token: 't', ws_url: 'wss://gemini.test/ws', expires_at: null, model: 'gemini-4-live', setup: { model: 'models/gemini-4-live' }, thinking_level: 'LOW' }) }
+    );
+    const audio: string[] = [];
+    const userFinals: string[] = [];
+    adapter.on('audio.delta', (event: { delta: string }) => audio.push(event.delta));
+    // Like useVoiceAgent's RAG/policy routing: cancel synchronously inside transcript.done.
+    adapter.on('transcript.done', (event: { role: string; transcript: string }) => {
+      if (event.role !== 'user') return;
+      userFinals.push(event.transcript);
+      if (event.transcript.includes('refund policy')) adapter.cancelResponse({ suppressState: true });
+    });
+    const connecting = adapter.connect();
+    await flush();
+    const socket = browser.sockets[0];
+    socket.server({ setupComplete: {} });
+    await connecting;
+
+    socket.server({ serverContent: { inputTranscription: { text: 'What is the refund policy?' } } });
+    socket.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'NATIVE1' } }] } } });
+    socket.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'NATIVE2' } }] } } });
+    assert.deepEqual(userFinals, ['What is the refund policy?']);
+    assert.deepEqual(audio, [], 'the cancel applies to the turn that published the transcript');
+
+    // The cancelled turn completes while the interaction is still IN_PROGRESS (async tools):
+    // the next model turn must not stay muted.
+    socket.server({ serverContent: { turnComplete: true, interactionStatus: 'IN_PROGRESS' } });
+    adapter.sendSystemMessage('Knowledge retrieved: refunds within 30 days.');
+    adapter.requestResponse();
+    assert.match(socket.sent.at(-1).realtimeInput.text, /latest context/);
+    socket.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'RAG1' } }] } } });
+    assert.deepEqual(audio, ['RAG1']);
+
+    // Speech during an in-progress interaction is finalized at the next model turn.
+    socket.server({ serverContent: { turnComplete: true, interactionStatus: 'IN_PROGRESS' } });
+    socket.server({ serverContent: { inputTranscription: { text: 'And for sale items?' } } });
+    socket.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'NEXT' } }] } } });
+    assert.deepEqual(userFinals, ['What is the refund policy?', 'And for sale items?']);
+    assert.deepEqual(audio, ['RAG1', 'NEXT']);
+    adapter.disconnect();
   } finally {
     browser.restore();
   }

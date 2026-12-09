@@ -126,7 +126,7 @@ async function handleAgentToken(userId: string, body: Record<string, any>) {
   if (!agentId) throw new HttpError(400, 'agent_id is required');
   const { data: agent, error } = await adminClient
     .from('va_agent_configs')
-    .select('id,user_id,instructions,voice,voice_provider,voice_provider_key_id,voice_provider_config,turn_detection_enabled,turn_detection_config')
+    .select('id,user_id,instructions,voice,voice_provider,voice_provider_key_id,voice_provider_config,turn_detection_enabled,turn_detection_config,rag_mode')
     .eq('id', agentId)
     .maybeSingle();
   if (error) throw new HttpError(500, 'Unable to load agent');
@@ -137,6 +137,7 @@ async function handleAgentToken(userId: string, body: Record<string, any>) {
   const providerConfig = (agent.voice_provider_config || {}) as Record<string, any>;
   const setup = buildGeminiLiveLockedSetup({
     instructions: agent.instructions,
+    ragMode: agent.rag_mode,
     voice: agent.voice,
     providerConfig,
     vadEnabled: agent.turn_detection_enabled !== false,

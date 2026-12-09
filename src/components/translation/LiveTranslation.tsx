@@ -97,6 +97,11 @@ function geminiLanguageOf(person: Participant, fallback: string): string {
   return GEMINI_CODES.has(mapped) ? mapped : fallback;
 }
 
+/** Each person's Gemini voice; distinct defaults so the two directions are easy to tell apart. */
+function geminiVoiceOf(person: Participant, side: 'a' | 'b'): string {
+  return person.geminiVoice || (side === 'a' ? GEMINI_DEFAULT_VOICE : 'Kore');
+}
+
 function newSessionId() {
   return `tr_${crypto.randomUUID().replace(/-/g, '')}`;
 }
@@ -310,7 +315,7 @@ export function LiveTranslation(props: LiveTranslationProps) {
         () => requestGeminiTranslateToken({
           providerKeyId: googleKeyId,
           targetLanguage: geminiLanguageOf(listener, side === 'a' ? 'es' : 'en'),
-          voice: speaker.geminiVoice || GEMINI_DEFAULT_VOICE,
+          voice: geminiVoiceOf(speaker, side),
           echoTargetLanguage: echoTarget
         }),
         callbacks
@@ -485,7 +490,7 @@ export function LiveTranslation(props: LiveTranslationProps) {
               <select
                 className={selectClass}
                 disabled={running}
-                value={person.geminiVoice || (side === 'a' ? GEMINI_DEFAULT_VOICE : 'Kore')}
+                value={geminiVoiceOf(person, side)}
                 onChange={(event) => setParticipants((current) => ({ ...current, [side]: { ...current[side], geminiVoice: event.target.value } }))}
               >
                 {geminiVoices.map((voice) => <option key={voice.value} value={voice.value}>{voice.label}{voice.description ? ` · ${voice.description}` : ''}</option>)}
