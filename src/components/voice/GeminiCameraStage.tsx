@@ -144,12 +144,14 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/75 to-transparent" />
             <AnimatePresence>
               {captionText && agentState === 'speaking' && (
+                // Centred with inset-x-0 + mx-auto, not a translate: the y animation sets an inline
+                // transform that would cancel -translate-x-1/2 and push the caption off the edge.
                 <motion.p
                   key="caption"
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0 }}
-                  className="absolute bottom-14 left-1/2 w-[min(90%,640px)] -translate-x-1/2 rounded-lg bg-black/55 px-3 py-1.5 text-center text-sm leading-snug text-white backdrop-blur"
+                  className="absolute inset-x-0 bottom-14 mx-auto w-[min(90%,640px)] whitespace-normal break-words rounded-lg bg-black/55 px-3 py-1.5 text-center text-sm leading-snug text-white backdrop-blur"
                   aria-live="polite"
                 >
                   {captionText}
