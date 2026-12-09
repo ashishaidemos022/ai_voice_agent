@@ -9,6 +9,8 @@ import {
   MicOff,
   PauseCircle,
   Radio,
+  Video,
+  VideoOff,
   Wrench,
   Zap
 } from 'lucide-react';
@@ -22,6 +24,8 @@ import type { VoiceMetricsSnapshot, VoiceTurnMetric } from '../../lib/voice-metr
 import type { VoiceProviderMetrics } from '../../hooks/useVoiceAgent';
 import { AIAvatar } from './AIAvatar';
 import { AgentStatusBar } from './AgentStatusBar';
+import { GeminiCameraStage } from './GeminiCameraStage';
+import type { GeminiCameraControls } from '../../hooks/useGeminiCamera';
 
 interface VoiceInteractionAreaProps {
   agentState: AgentState;
@@ -36,6 +40,10 @@ interface VoiceInteractionAreaProps {
   voiceMetrics: VoiceMetricsSnapshot;
   providerMetrics: VoiceProviderMetrics;
   onToggle: () => void;
+  /** Present during a Gemini Live call: the camera Gemini can see. */
+  camera?: GeminiCameraControls | null;
+  /** The agent's in-progress reply, captioned over the camera view. */
+  assistantCaption?: string;
 }
 
 type RuntimeStage = {
@@ -420,8 +428,11 @@ export function VoiceInteractionArea({
   turnCount,
   voiceMetrics,
   providerMetrics,
-  onToggle
+  onToggle,
+  camera = null,
+  assistantCaption
 }: VoiceInteractionAreaProps) {
+  const cameraOn = camera ? camera.state.status === 'live' || camera.state.status === 'starting' : false;
   const heights = buildWaveHeights(waveformData, volume);
   const isActive = agentState === 'listening' || agentState === 'speaking';
   const profile = runtimeProfile(config);
@@ -519,6 +530,8 @@ export function VoiceInteractionArea({
           <AgentStatusBar state={agentState} isConnected={isConnected} />
         </header>
 
+        {camera && <GeminiCameraStage camera={camera} agentState={agentState} caption={assistantCaption} />}
+
         <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-3.5 lg:p-4">
           <div className="flex items-center justify-between gap-3 mb-3">
             <div>
@@ -613,6 +626,19 @@ export function VoiceInteractionArea({
               <span>{profile.turnTaking}</span>
             </div>
             <div className="flex items-center gap-2 self-end sm:self-auto">
+              {camera && (
+                <button
+                  type="button"
+                  onClick={camera.toggle}
+                  disabled={!isConnected}
+                  className={`h-9 rounded-xl flex items-center justify-center gap-2 px-3 text-xs font-semibold text-white shadow-lg transition hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-40 ${cameraOn ? 'bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-300/30' : 'bg-white/10 hover:bg-white/20 border border-white/15'}`}
+                  aria-label={cameraOn ? 'Turn camera off' : 'Turn camera on'}
+                  aria-pressed={cameraOn}
+                >
+                  {cameraOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+                  {cameraOn ? 'Camera on' : 'Camera off'}
+                </button>
+              )}
               <InputSparkline levels={voiceMetrics.inputLevels} micLive={isRecording} />
               <span className={`text-[10px] font-medium ${isRecording ? 'text-emerald-200' : 'text-rose-200'}`}>
                 {isStartingRecording ? 'Starting microphone…' : isRecording ? 'Mic live' : 'Mic muted'}

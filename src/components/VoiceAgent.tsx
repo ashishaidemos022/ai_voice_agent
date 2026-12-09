@@ -15,6 +15,7 @@ import { Sidebar } from './layout/Sidebar';
 import { TopBar } from './layout/TopBar';
 import { WorkspaceSidePanels } from './layout/WorkspaceSidePanels';
 import { VoiceInteractionArea } from './voice/VoiceInteractionArea';
+import { useGeminiCamera } from '../hooks/useGeminiCamera';
 import { VoiceEmbedPanel } from './voice/VoiceEmbedPanel';
 import { VoiceConversationReceipt } from './voice/VoiceConversationReceipt';
 import type { VoiceTurnReceipt } from '../../shared/voice-receipts';
@@ -283,6 +284,7 @@ export function VoiceAgent({
     adapter: selectedAdapter,
     adapterSystemPrompt: resolveAdapterSystemPrompt(selectedAdapter)
   });
+  const geminiCamera = useGeminiCamera(getAdapter, isConnected);
 
   useEffect(() => {
     window.localStorage.setItem(MODEL_POLICY_KEY, modelPolicyMode);
@@ -1253,6 +1255,8 @@ export function VoiceAgent({
                                     turnCount={messages.filter((message) => message.role === 'user').length}
                                     voiceMetrics={voiceMetrics}
                                     providerMetrics={providerMetrics}
+                                    camera={geminiCamera}
+                                    assistantCaption={liveAssistantTranscript}
                                   />
                                 </>
                               )}

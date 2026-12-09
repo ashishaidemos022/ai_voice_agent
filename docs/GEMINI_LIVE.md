@@ -55,7 +55,22 @@ The agent's selected MCP, webhook and client tools become `functionDeclarations`
 
 ### Proactive video
 
-While the mic is on, the camera is sampled at 1 frame per second (640 px JPEG) and sent as `realtimeInput.video`. Gemini can then speak up when the scene changes. This raises cost.
+### Camera view during a call
+
+- During any Gemini Live call, the call screen shows a camera tile with a **Camera on/off** button next to **Mute**. Video works for every Gemini agent.
+- The **Proactive video** setting only decides two things:
+  - whether the camera opens on its own when the call starts;
+  - whether Gemini may comment on what it sees without being asked.
+- While the camera is on, it is sampled at 1 frame per second (640 px JPEG) and sent as `realtimeInput.video`. This raises cost.
+- The tile shows:
+  - a mirrored self-view;
+  - a "Gemini sees this" dot that pulses on every frame sent, and a frame counter;
+  - a ring and a chip showing whether Gemini is listening, thinking or speaking;
+  - Gemini's live caption while it speaks;
+  - flip (front/back) and stop buttons.
+- Muting the mic does not stop the camera.
+- An explicit camera-off holds until you turn it back on, and survives an automatic reconnect.
+- A denied permission or a missing camera shows on the tile with a **Try again** button.
 
 ### Verified against the live API (2026-12-09)
 

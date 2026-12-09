@@ -423,3 +423,99 @@ test('GeminiLiveAdapter: a synchronous cancel on the user transcript drops the n
     browser.restore();
   }
 });
+
+test('GeminiLiveAdapter camera: proactive auto-start, frames, mute keeps video, toggle, flip, denial', async () => {
+  const browser = installFakeBrowser();
+  const runtime = globalThis as any;
+  const original = { navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'), document: runtime.document };
+  const opened: any[] = [];
+  let deny = false;
+  const makeStream = (facingMode: string) => {
+    const track = { stopped: false, stop() { this.stopped = true; }, addEventListener() {} };
+    const stream = { facingMode, track, getTracks: () => [track], getVideoTracks: () => [track] };
+    opened.push(stream);
+    return stream;
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { mediaDevices: {
+      getUserMedia: async ({ video }: any) => {
+        if (deny) throw Object.assign(new Error('denied'), { name: 'NotAllowedError' });
+        return makeStream(video.facingMode);
+      },
+      enumerateDevices: async () => [{ kind: 'videoinput' }, { kind: 'videoinput' }, { kind: 'audioinput' }]
+    } }
+  });
+  runtime.document = { createElement: (tag: string) => tag === 'video'
+    ? { muted: false, playsInline: false, srcObject: null, videoWidth: 1280, videoHeight: 720, play: async () => {} }
+    : { width: 0, height: 0, getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,SlBFRw==' } };
+  const intervals: Array<() => void> = [];
+  runtime.window.setInterval = (fn: () => void) => { intervals.push(fn); return intervals.length; };
+  runtime.window.clearInterval = (id: number) => { intervals[id - 1] = () => {}; };
+  try {
+    const { GeminiLiveAdapter } = await loadBrowserModule('src/lib/voice-adapters/gemini-live-adapter.ts');
+    const adapter = new GeminiLiveAdapter(
+      { model: 'gemini-4-live', voice: 'Puck', instructions: 'Help', temperature: 0.7, max_response_output_tokens: 1024, voice_provider_config: { proactive_video: true } },
+      { getToken: async () => ({ token: 't', ws_url: 'wss://gemini.test/ws', expires_at: null, model: 'gemini-4-live', setup: { model: 'models/gemini-4-live' }, thinking_level: 'MINIMAL', proactive_video: true }) }
+    );
+    const states: any[] = [];
+    const unsubscribe = adapter.subscribeCamera((state: any) => states.push(state));
+    assert.equal(states[0].status, 'off');
+    assert.equal(states[0].proactive, true);
+    const connecting = adapter.connect();
+    await flush();
+    const socket = browser.sockets[0];
+    socket.server({ setupComplete: {} });
+    await connecting;
+
+    await adapter.startCapture();
+    await flush(); await flush();
+    let camera = adapter.getCameraState();
+    assert.equal(camera.status, 'live', 'a proactive-video agent opens the camera with the call');
+    assert.equal(camera.facingMode, 'user');
+    assert.equal(camera.canSwitch, true);
+    assert.ok(states.some((state) => state.status === 'starting'));
+
+    intervals.at(-1)!();
+    intervals.at(-1)!();
+    assert.equal(socket.sent.filter((message: any) => message.realtimeInput?.video).length, 2);
+    assert.deepEqual(socket.sent.at(-1), { realtimeInput: { video: { data: 'SlBFRw==', mimeType: 'image/jpeg' } } });
+    assert.equal(adapter.getCameraState().framesSent, 2);
+    assert.ok(adapter.getCameraState().lastFrameAt);
+
+    adapter.stopCapture();
+    assert.equal(adapter.getCameraState().status, 'live', 'muting the mic does not blank the camera');
+
+    await adapter.switchCamera();
+    await flush(); await flush();
+    assert.equal(opened[0].track.stopped, true);
+    assert.equal(adapter.getCameraState().facingMode, 'environment');
+    assert.equal(opened.at(-1).facingMode, 'environment');
+    assert.equal(adapter.getCameraState().status, 'live');
+
+    await adapter.setCameraEnabled(false);
+    assert.equal(adapter.getCameraState().status, 'off');
+    assert.equal(adapter.getCameraState().stream, null);
+    assert.equal(opened.at(-1).track.stopped, true);
+    await adapter.startCapture();
+    assert.equal(adapter.getCameraState().status, 'off', 'an explicit camera-off survives unmuting');
+
+    deny = true;
+    await adapter.setCameraEnabled(true);
+    assert.equal(adapter.getCameraState().status, 'error');
+    assert.match(adapter.getCameraState().error, /permission was denied/);
+
+    deny = false;
+    await adapter.setCameraEnabled(true);
+    assert.equal(adapter.getCameraState().status, 'live');
+    adapter.disconnect();
+    assert.equal(adapter.getCameraState().status, 'off');
+    assert.equal(adapter.getCameraState().framesSent, 0);
+    assert.equal(opened.at(-1).track.stopped, true);
+    unsubscribe();
+  } finally {
+    if (original.navigator) Object.defineProperty(globalThis, 'navigator', original.navigator);
+    runtime.document = original.document;
+    browser.restore();
+  }
+});

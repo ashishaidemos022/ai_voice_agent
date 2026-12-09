@@ -40,6 +40,23 @@ const MAX_CONTEXT_NOTES = 8;
  * Mic capture and 24 kHz playback go through the shared AudioManager, like the xAI path;
  * this adapter translates between the Live API protocol and the workspace's voice events.
  */
+export type GeminiCameraStatus = 'off' | 'starting' | 'live' | 'error';
+
+/** What the call UI needs to render the camera tile Gemini is watching. */
+export interface GeminiCameraState {
+  status: GeminiCameraStatus;
+  stream: MediaStream | null;
+  facingMode: 'user' | 'environment';
+  /** Frames sent to Gemini this call, and when the last one left (ms since epoch). */
+  framesSent: number;
+  lastFrameAt: number | null;
+  error: string | null;
+  /** Proactive video: Gemini may speak up about what it sees without being asked. */
+  proactive: boolean;
+  /** More than one camera is available, so the tile offers a flip button. */
+  canSwitch: boolean;
+}
+
 export class GeminiLiveAdapter implements VoiceAdapter {
   private config: RealtimeConfig;
   private readonly options: GeminiLiveAdapterOptions;
@@ -71,16 +88,24 @@ export class GeminiLiveAdapter implements VoiceAdapter {
   private speechStoppedEmitted = false;
   private resumeAttempts: number[] = [];
 
-  // Proactive video
+  // Camera (sent at 1 fps; independent of the mic so muting does not blank the video)
   private videoStream: MediaStream | null = null;
   private videoElement: HTMLVideoElement | null = null;
   private videoTimer: number | null = null;
+  private videoStarting = false;
+  private cameraWanted = false;
+  private cameraTouched = false;
+  private cameraListeners = new Set<(state: GeminiCameraState) => void>();
+  private camera: GeminiCameraState = {
+    status: 'off', stream: null, facingMode: 'user', framesSent: 0, lastFrameAt: null, error: null, proactive: false, canSwitch: false
+  };
 
   constructor(config: RealtimeConfig, options: GeminiLiveAdapterOptions) {
     this.config = config;
     this.options = options;
     this.thinkingLevel = normalizeGeminiThinkingLevel(config.voice_provider_config?.thinking_level);
     this.proactiveVideo = Boolean(config.voice_provider_config?.proactive_video);
+    this.camera = { ...this.camera, proactive: this.proactiveVideo };
   }
 
   async connect(): Promise<void> {
@@ -100,6 +125,7 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     if (generation !== this.generation || this.closedByClient) return;
     this.thinkingLevel = normalizeGeminiThinkingLevel(token.thinking_level ?? this.thinkingLevel);
     this.proactiveVideo = token.proactive_video ?? this.proactiveVideo;
+    if (this.camera.proactive !== this.proactiveVideo) this.setCamera({ proactive: this.proactiveVideo });
     const declarations = buildGeminiFunctionDeclarations(
       getToolSchemas().map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
       this.thinkingLevel
@@ -171,7 +197,8 @@ export class GeminiLiveAdapter implements VoiceAdapter {
       };
     });
 
-    if (this.capturing && this.proactiveVideo && !this.videoTimer) void this.startVideo();
+    // After a resumption the camera picks up where it was.
+    if (this.cameraWanted && !this.videoTimer) void this.startVideo();
   }
 
   /** Reconnects with the latest resumption handle; the conversation continues server-side. */
@@ -208,7 +235,10 @@ export class GeminiLiveAdapter implements VoiceAdapter {
   disconnect(): void {
     this.closedByClient = true;
     this.generation += 1;
+    this.cameraWanted = false;
+    this.cameraTouched = false;
     this.stopVideo();
+    this.setCamera({ status: 'off', framesSent: 0, lastFrameAt: null, error: null });
     if (this.capturing) {
       getAudioManager().stopCapture();
       this.capturing = false;
@@ -300,13 +330,14 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     await manager.startCapture((data) => this.sendAudio(data));
     this.capturing = true;
     emitBenchmarkEvent('microphone.capture_started', { provider: 'gemini_live' });
-    if (this.proactiveVideo) void this.startVideo();
+    // Proactive-video agents open the camera with the call unless the caller already chose.
+    if (this.proactiveVideo && !this.cameraTouched) this.cameraWanted = true;
+    if (this.cameraWanted && !this.videoTimer) void this.startVideo();
   }
 
   stopCapture(): void {
     getAudioManager().stopCapture();
     this.capturing = false;
-    this.stopVideo();
     // Tells the server-side VAD the stream paused so a trailing phrase is still answered.
     if (this.isConnected()) this.socket!.send(geminiAudioStreamEndMessage());
   }
@@ -323,9 +354,41 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     return getAudioManager().getOutputVolume();
   }
 
-  /** The camera feed sent to Gemini when proactive video is on (for a local preview). */
+  /** The camera feed being sent to Gemini (for a local preview). */
   getVideoStream(): MediaStream | null {
     return this.videoStream;
+  }
+
+  getCameraState(): GeminiCameraState {
+    return this.camera;
+  }
+
+  /** Calls the listener now and on every camera change; returns an unsubscribe. */
+  subscribeCamera(listener: (state: GeminiCameraState) => void): () => void {
+    this.cameraListeners.add(listener);
+    listener(this.camera);
+    return () => { this.cameraListeners.delete(listener); };
+  }
+
+  /** Turns the camera on or off mid-call. Gemini accepts video whether or not proactive video is on. */
+  async setCameraEnabled(enabled: boolean): Promise<void> {
+    this.cameraTouched = true;
+    this.cameraWanted = enabled;
+    if (!enabled) {
+      this.stopVideo();
+      this.setCamera({ status: 'off', error: null });
+      return;
+    }
+    if (!this.videoTimer) await this.startVideo();
+  }
+
+  /** Flips between the front and back camera (phones and tablets). */
+  async switchCamera(): Promise<void> {
+    const facingMode = this.camera.facingMode === 'user' ? 'environment' : 'user';
+    this.setCamera({ facingMode });
+    if (!this.cameraWanted) return;
+    this.stopVideo();
+    await this.startVideo();
   }
 
   on(eventType: VoiceEventType, handler: (event: any) => void): void {
@@ -543,12 +606,26 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     }
   }
 
+  private setCamera(patch: Partial<GeminiCameraState>): void {
+    this.camera = { ...this.camera, ...patch };
+    this.cameraListeners.forEach((listener) => listener(this.camera));
+  }
+
   private async startVideo(): Promise<void> {
-    if (this.videoTimer || !navigator.mediaDevices?.getUserMedia) return;
+    if (this.videoTimer || this.videoStarting || this.closedByClient) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.setCamera({ status: 'error', error: 'This browser cannot open a camera.' });
+      return;
+    }
+    this.videoStarting = true;
+    this.setCamera({ status: 'starting', error: null });
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 5 } } });
-      if (!this.capturing || this.closedByClient) {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 5 }, facingMode: this.camera.facingMode }
+      });
+      if (!this.cameraWanted || this.closedByClient) {
         stream.getTracks().forEach((track) => track.stop());
+        this.setCamera({ status: 'off' });
         return;
       }
       const video = document.createElement('video');
@@ -558,6 +635,12 @@ export class GeminiLiveAdapter implements VoiceAdapter {
       await video.play();
       this.videoStream = stream;
       this.videoElement = video;
+      // The camera can drop out underneath us (unplugged, revoked, taken by another app).
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (this.videoStream !== stream) return;
+        this.stopVideo();
+        this.setCamera({ status: 'error', error: 'The camera stopped.' });
+      });
       const canvas = document.createElement('canvas');
       this.videoTimer = window.setInterval(() => {
         if (!this.isConnected() || !video.videoWidth) return;
@@ -567,11 +650,29 @@ export class GeminiLiveAdapter implements VoiceAdapter {
         canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
         const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-        if (base64) this.socket?.send(geminiVideoMessage(base64));
+        if (!base64) return;
+        this.socket?.send(geminiVideoMessage(base64));
+        this.setCamera({ framesSent: this.camera.framesSent + 1, lastFrameAt: Date.now() });
       }, GEMINI_VIDEO_FRAME_INTERVAL_MS);
+      let canSwitch = false;
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices?.();
+        canSwitch = (devices || []).filter((device) => device.kind === 'videoinput').length > 1;
+      } catch {
+        // device listing is best-effort
+      }
+      this.setCamera({ status: 'live', stream, canSwitch, error: null });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Camera unavailable';
-      this.emit('error', { type: 'error', error: `Proactive video needs camera access: ${message}` });
+      const name = error instanceof Error ? error.name : '';
+      const message = name === 'NotAllowedError'
+        ? 'Camera permission was denied. Allow it in the browser address bar, then try again.'
+        : name === 'NotFoundError'
+          ? 'No camera was found.'
+          : error instanceof Error ? error.message : 'Camera unavailable';
+      this.cameraWanted = false;
+      this.setCamera({ status: 'error', stream: null, error: message });
+    } finally {
+      this.videoStarting = false;
     }
   }
 
@@ -582,5 +683,6 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     this.videoStream = null;
     if (this.videoElement) this.videoElement.srcObject = null;
     this.videoElement = null;
+    if (this.camera.stream) this.setCamera({ stream: null });
   }
 }
