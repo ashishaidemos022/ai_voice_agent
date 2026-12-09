@@ -23,6 +23,14 @@ import {
   GEMINI_LIVE_PRICING
 } from '../shared/gemini-live.ts';
 import { VoiceReceiptBuilder, voiceReceiptCost } from '../shared/voice-receipts.ts';
+import {
+  ID_VERIFICATION_TOOL_NAME,
+  ID_VERIFICATION_TOOL_PARAMETERS,
+  ID_VISUAL_FLAGS,
+  maskLicenseNumber,
+  redactIdVerificationParams
+} from '../shared/id-verification.ts';
+import { GEMINI_VIDEO_CAPTURE, normalizeGeminiVideoQuality } from '../shared/gemini-live.ts';
 
 test('Gemini 4 Live locked setup carries model, voice, thinking, proactivity and VAD', () => {
   const setup = buildGeminiLiveLockedSetup({
@@ -571,4 +579,37 @@ test('Gemini usage is split by modality and priced per token type', () => {
   assert.ok(Math.abs(cost.total - (estimateGeminiLiveCost(withCamera)! + estimateGeminiLiveCost(real)!)) < 1e-12);
   assert.ok(cost.total > 0);
   assert.equal(cost.estimated, true);
+});
+
+test('ID verification: high video quality, tool schema Gemini accepts, and redaction of personal data', () => {
+  const high = buildGeminiLiveLockedSetup({ instructions: 'Verify IDs', providerConfig: { thinking_level: 'LOW', proactive_video: true, video_quality: 'high' } }) as any;
+  assert.equal(high.generationConfig.mediaResolution, 'MEDIA_RESOLUTION_HIGH');
+  const standard = buildGeminiLiveLockedSetup({ instructions: 'x', providerConfig: { proactive_video: true } }) as any;
+  assert.equal('mediaResolution' in standard.generationConfig, false, 'other agents keep default detail (fewer image tokens)');
+  assert.equal(normalizeGeminiVideoQuality('high'), 'high');
+  assert.equal(normalizeGeminiVideoQuality('ultra'), 'standard');
+  assert.equal(GEMINI_VIDEO_CAPTURE.high.maxWidth, 1280);
+  assert.equal(GEMINI_VIDEO_CAPTURE.standard.maxWidth, 640);
+  // The token's field mask must cover the new generationConfig field so it is locked too.
+  assert.ok(geminiSetupFieldMask(high).includes('generationConfig.mediaResolution'));
+
+  const [declaration] = buildGeminiFunctionDeclarations([{ name: ID_VERIFICATION_TOOL_NAME, description: 'x', parameters: ID_VERIFICATION_TOOL_PARAMETERS }], 'LOW');
+  assert.equal(declaration.name, 'verify_drivers_license');
+  assert.equal(declaration.behavior, 'NON_BLOCKING');
+  const flagEnum = (ID_VERIFICATION_TOOL_PARAMETERS.properties.visual_flags.items as any).enum;
+  assert.deepEqual([...flagEnum].sort(), Object.keys(ID_VISUAL_FLAGS).sort());
+
+  assert.equal(maskLicenseNumber('D482-9156'), '••••9156');
+  assert.equal(maskLicenseNumber(''), '');
+  const safe = redactIdVerificationParams({
+    license_number: 'D4829156', issuing_state: 'CA', first_name: 'Marisol', last_name: 'Rivera',
+    date_of_birth: '1991-07-22', expiration_date: '2029-03-14', document_discriminator: '20210314ZX93',
+    read_confidence: 'high', tilt_check_done: true, visual_flags: ['displayed_on_screen']
+  });
+  assert.deepEqual(safe, {
+    license_number: '••••9156', issuing_state: 'CA', first_name: '[redacted]', last_name: '[redacted]',
+    date_of_birth: '[redacted]', expiration_date: '[redacted]', document_discriminator: '[redacted]',
+    read_confidence: 'high', tilt_check_done: true, visual_flags: ['displayed_on_screen']
+  });
+  assert.equal(JSON.stringify(safe).includes('Rivera') || JSON.stringify(safe).includes('1991'), false);
 });

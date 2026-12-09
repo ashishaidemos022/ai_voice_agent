@@ -9,7 +9,9 @@ import {
   buildGeminiSetupMessage,
   describeGeminiClose,
   GEMINI_LIVE_MODELS,
+  GEMINI_VIDEO_CAPTURE,
   GEMINI_VIDEO_FRAME_INTERVAL_MS,
+  normalizeGeminiVideoQuality,
   geminiAudioMessage,
   geminiAudioStreamEndMessage,
   geminiContextUpdateMessage,
@@ -611,9 +613,10 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     }
     this.videoStarting = true;
     this.setCamera({ status: 'starting', error: null });
+    const capture = GEMINI_VIDEO_CAPTURE[normalizeGeminiVideoQuality(this.config.voice_provider_config?.video_quality)];
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 5 }, facingMode: this.camera.facingMode }
+        video: { width: { ideal: capture.idealWidth }, height: { ideal: capture.idealHeight }, frameRate: { ideal: 5 }, facingMode: this.camera.facingMode }
       });
       if (!this.cameraWanted || this.closedByClient) {
         stream.getTracks().forEach((track) => track.stop());
@@ -636,11 +639,11 @@ export class GeminiLiveAdapter implements VoiceAdapter {
       const canvas = document.createElement('canvas');
       this.videoTimer = window.setInterval(() => {
         if (!this.isConnected() || !video.videoWidth) return;
-        const scale = Math.min(1, 640 / video.videoWidth);
+        const scale = Math.min(1, capture.maxWidth / video.videoWidth);
         canvas.width = Math.round(video.videoWidth * scale);
         canvas.height = Math.round(video.videoHeight * scale);
         canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+        const dataUrl = canvas.toDataURL('image/jpeg', capture.jpegQuality);
         const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
         if (!base64) return;
         this.socket?.send(geminiVideoMessage(base64));

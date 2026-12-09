@@ -10,7 +10,7 @@ import { ElevenLabsAgentAdapter } from '../lib/voice-adapters/elevenlabs-agent-a
 import type { VoiceAdapter } from '../lib/voice-adapters/types';
 import { supabase } from '../lib/supabase';
 import { publishVoiceEvalSignal } from '../lib/voice-eval/signal-bus';
-import { executeTool, loadMCPTools, registerAdapterCheckpointTool, registerRagKnowledgeTool } from '../lib/tools-registry';
+import { executeTool, loadMCPTools, redactSensitiveToolParams, registerAdapterCheckpointTool, registerRagKnowledgeTool } from '../lib/tools-registry';
 import { Message, RealtimeConfig, VoiceToolEvent } from '../types/voice-agent';
 import { runRagAugmentation } from '../lib/rag-service';
 import { resolveModelPolicyRoute } from '../../shared/model-policy-routing';
@@ -1017,7 +1017,9 @@ export function useVoiceAgent(modelPolicy: AgentModelPolicyConfig = DEFAULT_MODE
       }
       const toolEventId = id || crypto.randomUUID();
       metricsCollectorRef.current?.toolDispatched(toolEventId);
-      publishVoiceEvalSignal({ kind: 'tool_call', at: performance.now(), callId: toolEventId, name, args: parsedArgs });
+      // Personal data (e.g. a license read off the camera) never reaches the feed, logs or evals.
+      const displayArgs = redactSensitiveToolParams(name, parsedArgs);
+      publishVoiceEvalSignal({ kind: 'tool_call', at: performance.now(), callId: toolEventId, name, args: displayArgs });
       const startedAt = new Date().toISOString();
       setToolEvents((prev) => [
         ...prev,
@@ -1025,7 +1027,7 @@ export function useVoiceAgent(modelPolicy: AgentModelPolicyConfig = DEFAULT_MODE
           id: toolEventId,
           toolName: name,
           status: 'running',
-          request: parsedArgs,
+          request: displayArgs,
           createdAt: startedAt
         }
       ]);
@@ -1034,11 +1036,7 @@ export function useVoiceAgent(modelPolicy: AgentModelPolicyConfig = DEFAULT_MODE
         setIsProcessing(true);
         console.log('[useVoiceAgent] Function call received', {
           name,
-          rawArguments: argsStr
-        });
-        console.log('[useVoiceAgent] Parsed function call args', {
-          name,
-          parsedArgs
+          args: displayArgs
         });
         const result = await executeTool(name, parsedArgs, {
           sessionId: currentSessionId || undefined

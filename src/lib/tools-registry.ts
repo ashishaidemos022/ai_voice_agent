@@ -16,6 +16,24 @@ import {
   HEALTHCARE_TOOL_NAME,
   HEALTHCARE_TOOL_PARAMETERS
 } from '../../shared/healthcare-demo';
+import {
+  ID_VERIFICATION_TOOL_DESCRIPTION,
+  ID_VERIFICATION_TOOL_NAME,
+  ID_VERIFICATION_TOOL_PARAMETERS,
+  redactIdVerificationParams
+} from '../../shared/id-verification';
+
+/** Tools whose arguments carry credentials or personal data. */
+export function isSensitiveTool(name: string): boolean {
+  return name === IRS_TOOL_NAME || name === ID_VERIFICATION_TOOL_NAME;
+}
+
+/** Arguments safe to log, store in va_tool_executions, or show in the on-screen tool feed. */
+export function redactSensitiveToolParams<T>(name: string, params: T): T | Record<string, unknown> {
+  if (name === IRS_TOOL_NAME) return redactIrsCredentials(params);
+  if (name === ID_VERIFICATION_TOOL_NAME) return redactIdVerificationParams(params);
+  return params;
+}
 
 export interface Tool {
   name: string;
@@ -222,6 +240,38 @@ function healthcarePatientAccessTools(selection: ToolSelectionState | null): Too
       });
       if (error) throw new Error(error.message || 'Healthcare patient-access workflow failed');
       if (data?.error) throw new Error(data.error);
+      return data;
+    }
+  }];
+}
+
+function idVerificationTools(selection: ToolSelectionState | null, configId: string): Tool[] {
+  if (!selection?.clientToolNames?.includes(ID_VERIFICATION_TOOL_NAME)) return [];
+  return [{
+    name: ID_VERIFICATION_TOOL_NAME,
+    description: ID_VERIFICATION_TOOL_DESCRIPTION,
+    parameters: ID_VERIFICATION_TOOL_PARAMETERS as unknown as JSONSchema,
+    executionType: 'client',
+    source: 'client',
+    metadata: { workflow: 'drivers-license-verification', source: 'va_dl_registry' },
+    execute: async (params: Record<string, unknown>) => {
+      // The database decides; it returns only an outcome and caller-safe wording.
+      const flags = Array.isArray(params?.visual_flags) ? params.visual_flags.map(String) : [];
+      const { data, error } = await supabase.rpc('verify_drivers_license', {
+        license_number: String(params?.license_number ?? ''),
+        issuing_state: String(params?.issuing_state ?? ''),
+        first_name: String(params?.first_name ?? ''),
+        last_name: String(params?.last_name ?? ''),
+        date_of_birth: String(params?.date_of_birth ?? ''),
+        expiration_date: String(params?.expiration_date ?? ''),
+        issue_date: params?.issue_date ? String(params.issue_date) : null,
+        document_discriminator: params?.document_discriminator ? String(params.document_discriminator) : null,
+        read_confidence: String(params?.read_confidence ?? 'medium'),
+        tilt_check_done: Boolean(params?.tilt_check_done),
+        visual_flags: flags,
+        config_id: configId
+      });
+      if (error) throw new Error(error.message || 'License verification failed');
       return data;
     }
   }];
@@ -523,6 +573,7 @@ export async function loadMCPTools(configId?: string, userId?: string): Promise<
       registeredTools = [...registeredTools, ...enterpriseITSupportTools(selectionState)];
       registeredTools = [...registeredTools, ...healthcarePatientAccessTools(selectionState)];
       registeredTools = [...registeredTools, ...irsResolutionTools(selectionState, configId)];
+      registeredTools = [...registeredTools, ...idVerificationTools(selectionState, configId)];
     } else {
       selectedWebhookToolNames = null;
     }
@@ -877,9 +928,9 @@ export async function executeTool(
     console.log('[MCP] Normalizing tool arguments', {
       tool: tool.name,
       connectionId: tool.connectionId,
-      rawParams: tool.name === IRS_TOOL_NAME ? redactIrsCredentials(params) : params
+      rawParams: redactSensitiveToolParams(tool.name, params)
     });
-    normalizedParams = normalizeMCPArguments(tool.name, tool.parameters, params, { redactLogs: tool.name === IRS_TOOL_NAME });
+    normalizedParams = normalizeMCPArguments(tool.name, tool.parameters, params, { redactLogs: isSensitiveTool(tool.name) });
     const nestedInfo = normalizedParams && typeof normalizedParams === 'object'
       ? getChildToolArrayKey(normalizedParams)
       : null;
@@ -888,7 +939,7 @@ export async function executeTool(
     }
     console.log('[MCP] Normalized tool arguments', {
       tool: tool.name,
-      normalizedParams: tool.name === IRS_TOOL_NAME ? redactIrsCredentials(normalizedParams) : normalizedParams
+      normalizedParams: redactSensitiveToolParams(tool.name, normalizedParams)
     });
     if (tool.executionType === 'webhook') {
       const integrationId = tool.metadata?.integrationId;
@@ -920,7 +971,7 @@ export async function executeTool(
     session_id: context.sessionId || null,
     chat_session_id: context.chatSessionId || null,
     tool_name: tool.name,
-    input_params: tool.name === IRS_TOOL_NAME ? redactIrsCredentials(normalizedParams) : normalizedParams,
+    input_params: redactSensitiveToolParams(tool.name, normalizedParams),
     output_result: result,
     execution_time_ms: executionTimeMs,
     status,

@@ -22,6 +22,21 @@ export const GEMINI_TRANSLATE_CHUNK_MS = 100;
 /** The Live API accepts at most one video frame per second. */
 export const GEMINI_VIDEO_FRAME_INTERVAL_MS = 1000;
 
+/**
+ * Camera capture per agent. 'high' is for reading small print (ID documents): 1280 px frames
+ * at better JPEG quality, plus mediaResolution HIGH so Gemini keeps the detail. It costs more
+ * image tokens per frame, so it is opt-in via voice_provider_config.video_quality.
+ */
+export const GEMINI_VIDEO_CAPTURE = {
+  standard: { maxWidth: 640, jpegQuality: 0.7, idealWidth: 640, idealHeight: 480 },
+  high: { maxWidth: 1280, jpegQuality: 0.85, idealWidth: 1920, idealHeight: 1080 }
+} as const;
+export type GeminiVideoQuality = keyof typeof GEMINI_VIDEO_CAPTURE;
+
+export function normalizeGeminiVideoQuality(value: unknown): GeminiVideoQuality {
+  return value === 'high' ? 'high' : 'standard';
+}
+
 export const GEMINI_THINKING_LEVELS = [
   { value: 'MINIMAL', label: 'Minimal · lowest latency (default)' },
   { value: 'LOW', label: 'Low · light reasoning' },
@@ -143,6 +158,8 @@ export type GeminiLiveProviderConfig = {
   thinking_level?: string;
   speech_language?: string;
   proactive_video?: boolean;
+  /** 'high' sends sharper camera frames for reading documents; see GEMINI_VIDEO_CAPTURE. */
+  video_quality?: string;
 };
 
 export type GeminiToolSchema = {
@@ -190,6 +207,8 @@ export function buildGeminiLiveLockedSetup(input: GeminiLiveAgentInput): Json {
   const generationConfig: Json = { responseModalities: ['AUDIO'], speechConfig };
   // MINIMAL is the model default; omitting it keeps the request valid on every 4 Live variant.
   if (thinkingLevel !== 'MINIMAL') generationConfig.thinkingConfig = { thinkingLevel };
+  // Verified accepted by gemini-4-live; keeps small print in camera frames legible.
+  if (normalizeGeminiVideoQuality(config.video_quality) === 'high') generationConfig.mediaResolution = 'MEDIA_RESOLUTION_HIGH';
   const setup: Json = {
     model: `models/${GEMINI_LIVE_MODELS.live}`,
     generationConfig,

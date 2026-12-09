@@ -42,7 +42,7 @@ test('Unmute works after reconnect and recovers from a failed or canceled start'
         export const useAuth=()=>({vaUser:globalThis.micFixture.user});
         export const getConfigPresetById=async()=>null, configPresetToRealtimeConfig=p=>p;
         export const requestRealtimeWebSocketSecret=async()=>({token:'ephemeral'});
-        export const executeTool=async()=>({}), loadMCPTools=async()=>{}, registerAdapterCheckpointTool=()=>{}, registerRagKnowledgeTool=()=>{};
+        export const executeTool=async()=>({}), loadMCPTools=async()=>{}, registerAdapterCheckpointTool=()=>{}, registerRagKnowledgeTool=()=>{}, redactSensitiveToolParams=(_name,params)=>params;
         export const publishVoiceEvalSignal=()=>{}, runRagAugmentation=async()=>({}), normalizeUsage=()=>null, recordUsageEvent=async()=>{};
         export const requestPersonaPlexGatewayToken=async()=>({}), requestElevenLabsGatewayToken=async()=>({}), finalizeElevenLabsAgentUsage=async()=>({}), requestElevenLabsAgentSignedUrl=async()=>'';
         export const estimateInklingSmallCostUsd=()=>0, formatA2UIEventMessage=()=>'';
