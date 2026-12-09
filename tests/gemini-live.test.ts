@@ -255,7 +255,8 @@ test('GeminiLiveAdapter: setup, transcripts, async tools, interaction status, ba
     assert.equal(events.filter((event) => event.type === 'response.done').length, 0, 'IN_PROGRESS keeps the response open');
 
     adapter.sendFunctionCallOutput(call.id, { status: 'shipped' });
-    assert.deepEqual(first.sent.at(-1), { toolResponse: { functionResponses: [{ id: 'call-1', name: 'lookup_order', response: { status: 'shipped' }, scheduling: 'WHEN_IDLE' }] } });
+    // Gemini 4 Live rejects FunctionResponse.scheduling (verified against the live API).
+    assert.deepEqual(first.sent.at(-1), { toolResponse: { functionResponses: [{ id: 'call-1', name: 'lookup_order', response: { status: 'shipped' } }] } });
     adapter.sendFunctionCallOutput(call.id, { status: 'again' });
     assert.equal(first.sent.at(-1).toolResponse.functionResponses[0].response.status, 'shipped', 'each call is answered once');
 

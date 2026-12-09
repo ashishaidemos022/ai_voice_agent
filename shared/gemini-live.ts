@@ -493,6 +493,7 @@ export function geminiToolResponseMessage(id: string, name: string, output: unkn
   } else {
     response = { result: output ?? null };
   }
-  // scheduling is a FunctionResponse field (sibling of response), honoured for NON_BLOCKING calls.
+  // scheduling is a FunctionResponse field (sibling of response). Gemini 4 Live rejects it at
+  // setup-time validation, so the adapter never passes it; kept for other Live models.
   return JSON.stringify({ toolResponse: { functionResponses: [scheduling ? { id, name, response, scheduling } : { id, name, response }] } });
 }

@@ -105,7 +105,7 @@ const tooling = await session('gemini-4-live (LOW thinking + tool)', Object.assi
 }, (state) => {
   state.onEvent ??= (event, send) => {
     if (event.type === 'tool_call') {
-      for (const call of event.calls) send(gemini.geminiToolResponseMessage(call.id, call.name, { opens: '05:30', closes: '23:45' }, 'WHEN_IDLE'));
+      for (const call of event.calls) send(gemini.geminiToolResponseMessage(call.id, call.name, { opens: '05:30', closes: '23:45' }));
     }
     if (phase === 'tool' && state.toolCalls.length && (event.type === 'interaction_status' && event.status === 'IDLE' || (event.type === 'turn_complete' && !state.statuses.includes('IN_PROGRESS')))) {
       phase = 'context';

@@ -31,7 +31,7 @@ The picker loads the full preset catalogue (2,000+ voices) from `GET /v1beta/voi
 
 The agent's selected MCP, webhook and client tools become `functionDeclarations`, using `parametersJsonSchema`.
 - At **minimal** thinking, tools are `BLOCKING`.
-- Above minimal, tools are `NON_BLOCKING`, as Gemini 4 Live requires. Results go back with `scheduling: WHEN_IDLE`, so the model acknowledges the caller right away and speaks the result once the tool finishes.
+- Above minimal, tools are `NON_BLOCKING`, as Gemini 4 Live requires. Results go back without `scheduling`: Gemini 4 Live rejects that field ("Function response scheduling is not supported for this model", confirmed against the live API), and decides itself when to speak an async result.
 - A turn ends on `serverContent.interactionStatus: IDLE`, not on `turnComplete`, because a turn can complete while asynchronous tool work is still running.
 
 ### Barge-in
@@ -57,10 +57,16 @@ The agent's selected MCP, webhook and client tools become `functionDeclarations`
 
 While the mic is on, the camera is sampled at 1 frame per second (640 px JPEG) and sent as `realtimeInput.video`. Gemini can then speak up when the scene changes. This raises cost.
 
+### Verified against the live API (2026-12-09)
+
+- Ephemeral tokens on v1beta; constrained WebSocket accepted.
+- Gemini 4 Live: audio reply in about 0.4–0.55 s, tool call and answer with the result (`interactionStatus` IN_PROGRESS → IDLE), `contextUpdate` switching the reply language.
+- Gemini 4 Live Translate: English → Spanish audio with source and translated captions.
+
 ### Known gaps
 
 - **Turn-latency metrics:** the Gemini Developer API does not send server VAD edges (`voiceActivity` is Vertex-only), so "user stopped speaking" is taken from the first model output. Receipts and benchmarks therefore understate Gemini's response latency. When the server does send `voiceActivity`, the adapter uses it.
-- **Cost:** `usageMetadata` token counts go to the usage dashboard. There is no `gemini-4-live` price entry, because the announcement gives no pricing, so cost shows as unavailable.
+- **Cost:** `usageMetadata` token counts go to the usage dashboard. They are per model turn (verified against the live API), so the adapter sums them over each response. There is no `gemini-4-live` price entry, because the announcement gives no pricing, so cost shows as unavailable.
 
 ### Not yet supported
 

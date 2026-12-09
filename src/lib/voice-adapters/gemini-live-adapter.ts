@@ -249,8 +249,9 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     this.toolNames.delete(callId);
     // Async (NON_BLOCKING) results are spoken once the model is idle instead of cutting off
     // the acknowledgement it already gave; BLOCKING calls resume the paused turn directly.
-    const scheduling = this.thinkingLevel === 'MINIMAL' ? undefined : 'WHEN_IDLE';
-    this.socket!.send(geminiToolResponseMessage(callId, name, output, scheduling));
+    // Gemini 4 Live rejects FunctionResponse.scheduling ("not supported for this model"); it
+    // decides itself when to speak an async result.
+    this.socket!.send(geminiToolResponseMessage(callId, name, output));
   }
 
   sendUserMessage(text: string): void {
@@ -515,8 +516,15 @@ export class GeminiLiveAdapter implements VoiceAdapter {
         const input = Number(usage.promptTokenCount ?? 0);
         const output = Number(usage.responseTokenCount ?? usage.candidatesTokenCount ?? 0);
         const total = Number(usage.totalTokenCount ?? input + output);
+        // usageMetadata is per model turn (verified live), and one response can span several
+        // turns around async tool calls, so the counts are summed until response.done.
         if (input || output || total) {
-          this.pendingUsage = { input_tokens: input, output_tokens: output, total_tokens: total };
+          const prior = this.pendingUsage;
+          this.pendingUsage = {
+            input_tokens: (prior?.input_tokens ?? 0) + input,
+            output_tokens: (prior?.output_tokens ?? 0) + output,
+            total_tokens: (prior?.total_tokens ?? 0) + total
+          };
         }
         break;
       }
