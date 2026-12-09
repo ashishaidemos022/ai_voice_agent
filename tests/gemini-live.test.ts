@@ -485,6 +485,7 @@ test('GeminiLiveAdapter camera: proactive auto-start, frames, mute keeps video, 
     const unsubscribe = adapter.subscribeCamera((state: any) => states.push(state));
     assert.equal(states[0].status, 'off');
     assert.equal(states[0].proactive, true);
+    assert.equal(states[0].documentMode, false, 'standard-quality agents keep the mirrored selfie view');
     const connecting = adapter.connect();
     await flush();
     const socket = browser.sockets[0];

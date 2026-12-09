@@ -18,9 +18,7 @@ The **ID Verification Desk · Gemini 4 Live** agent checks a caller's physical d
 
 | Check | Result |
 |---|---|
-| License not in the registry (confident read) | failed |
-| License not in the registry (shaky read) | retry |
-| Name, date of birth, expiry or DD differ from the registry | failed (altered or fake card) |
+| License not in the registry, or name, date of birth, expiry or DD differ from it | retry once ("let me take one more careful look"), then failed if it happens again within 10 minutes (altered or fake card) |
 | Registry status suspended, revoked, cancelled, reported lost or reported stolen | failed |
 | Expired | failed ("appears to be expired") |
 | Impossible or contradictory dates on the card | failed |
@@ -30,6 +28,20 @@ The **ID Verification Desk · Gemini 4 Live** agent checks a caller's physical d
 | 5 or more failed checks of the same license in 10 minutes | failed (anti-guessing lockout) |
 
 Camera misreads such as O/0, I/1, B/8, S/5, Z/2 and G/6 still match. Spaces and dashes in license numbers are ignored.
+
+The one re-read exists because a webcam can get a single character wrong even when Gemini is confident. Visual fake signs, registry status, expiry and impossible dates fail at once.
+
+The camera preview is not mirrored for this agent (`video_quality: "high"`), so the card reads correctly on screen and in recordings.
+
+### Clearing a lockout while testing
+
+Five failed checks of one license within 10 minutes lock it, which can happen while you record takes. To clear it:
+
+```sql
+delete from public.va_id_verification_checks
+where user_id = (select id from public.va_users where email = 'YOUR_LOGIN_EMAIL')
+  and created_at > now() - interval '15 minutes';
+```
 
 ## Add your own license
 
@@ -44,7 +56,7 @@ values
 ```
 
 - Enter names, numbers and dates exactly as printed.
-- `document_discriminator` is optional. When set, it must match too.
+- Leave `document_discriminator` null unless you need it. It is the smallest print on the card, and when set it must match too.
 - Each user sees only their own rows (row-level security).
 
 To demo a fake, try any of these:

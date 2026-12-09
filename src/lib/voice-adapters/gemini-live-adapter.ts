@@ -60,6 +60,8 @@ export interface GeminiCameraState {
   proactive: boolean;
   /** More than one camera is available, so the tile offers a flip button. */
   canSwitch: boolean;
+  /** Document agents (video_quality high): show the preview unmirrored so printed text reads correctly. */
+  documentMode: boolean;
 }
 
 export class GeminiLiveAdapter implements VoiceAdapter {
@@ -102,7 +104,7 @@ export class GeminiLiveAdapter implements VoiceAdapter {
   private cameraTouched = false;
   private cameraListeners = new Set<(state: GeminiCameraState) => void>();
   private camera: GeminiCameraState = {
-    status: 'off', stream: null, facingMode: 'user', framesSent: 0, lastFrameAt: null, error: null, proactive: false, canSwitch: false
+    status: 'off', stream: null, facingMode: 'user', framesSent: 0, lastFrameAt: null, error: null, proactive: false, canSwitch: false, documentMode: false
   };
 
   constructor(config: RealtimeConfig, options: GeminiLiveAdapterOptions) {
@@ -110,7 +112,11 @@ export class GeminiLiveAdapter implements VoiceAdapter {
     this.options = options;
     this.thinkingLevel = normalizeGeminiThinkingLevel(config.voice_provider_config?.thinking_level);
     this.proactiveVideo = Boolean(config.voice_provider_config?.proactive_video);
-    this.camera = { ...this.camera, proactive: this.proactiveVideo };
+    this.camera = {
+      ...this.camera,
+      proactive: this.proactiveVideo,
+      documentMode: normalizeGeminiVideoQuality(config.voice_provider_config?.video_quality) === 'high'
+    };
   }
 
   async connect(): Promise<void> {

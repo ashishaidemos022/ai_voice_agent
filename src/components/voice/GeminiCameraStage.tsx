@@ -46,7 +46,8 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
   }, [state.stream]);
 
   const live = state.status === 'live' && Boolean(state.stream);
-  const mirrored = state.facingMode === 'user';
+  // A selfie view is mirrored, except for document agents, where the card text must read correctly.
+  const mirrored = state.facingMode === 'user' && !state.documentMode;
   const chip = stateChip[agentState];
   const captionText = caption ? tailCaption(caption) : '';
 
