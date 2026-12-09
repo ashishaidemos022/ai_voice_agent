@@ -16,8 +16,13 @@ import {
   normalizeGeminiVoice,
   parseGeminiDuration,
   parseGeminiServerMessage,
-  parseGeminiVoiceCatalog
+  parseGeminiVoiceCatalog,
+  normalizeGeminiUsage,
+  addGeminiUsage,
+  estimateGeminiLiveCost,
+  GEMINI_LIVE_PRICING
 } from '../shared/gemini-live.ts';
+import { VoiceReceiptBuilder, voiceReceiptCost } from '../shared/voice-receipts.ts';
 
 test('Gemini 4 Live locked setup carries model, voice, thinking, proactivity and VAD', () => {
   const setup = buildGeminiLiveLockedSetup({
@@ -114,8 +119,9 @@ test('server messages flatten into ordered events', () => {
     },
     usageMetadata: { promptTokenCount: 10, responseTokenCount: 4, totalTokenCount: 14 }
   }));
-  assert.deepEqual(events.map((event) => event.type), ['input_transcript', 'audio', 'output_transcript', 'interaction_status', 'turn_complete', 'usage']);
-  assert.deepEqual(events[1], { type: 'audio', data: 'AAAA', sampleRate: 24000 });
+  // usage first: it rides on the same message as turnComplete/IDLE (verified live) and belongs to that turn.
+  assert.deepEqual(events.map((event) => event.type), ['usage', 'input_transcript', 'audio', 'output_transcript', 'interaction_status', 'turn_complete']);
+  assert.deepEqual(events[2], { type: 'audio', data: 'AAAA', sampleRate: 24000 });
   assert.deepEqual(parseGeminiServerMessage(JSON.stringify({ toolCall: { functionCalls: [{ id: 'c1', name: 'lookup_order', args: { id: '7' } }] } })),
     [{ type: 'tool_call', calls: [{ id: 'c1', name: 'lookup_order', args: { id: '7' } }] }]);
   assert.deepEqual(parseGeminiServerMessage(JSON.stringify({ goAway: { timeLeft: '9.5s' }, sessionResumptionUpdate: { newHandle: 'h2', resumable: true } })),
@@ -260,11 +266,20 @@ test('GeminiLiveAdapter: setup, transcripts, async tools, interaction status, ba
     adapter.sendFunctionCallOutput(call.id, { status: 'again' });
     assert.equal(first.sent.at(-1).toolResponse.functionResponses[0].response.status, 'shipped', 'each call is answered once');
 
-    first.server({ serverContent: { outputTranscription: { text: ' It shipped.' } }, usageMetadata: { promptTokenCount: 30, responseTokenCount: 12, totalTokenCount: 42 } });
-    first.server({ serverContent: { turnComplete: true, interactionStatus: 'IDLE' } });
+    first.server({ serverContent: { outputTranscription: { text: ' It shipped.' } } });
+    // The real wire shape: usage arrives together with turnComplete and IDLE.
+    first.server({
+      serverContent: { turnComplete: true, interactionStatus: 'IDLE' },
+      usageMetadata: { promptTokenCount: 30, responseTokenCount: 12, totalTokenCount: 50, thoughtsTokenCount: 8, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 20 }], responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 12 }] }
+    });
     const done = events.filter((event) => event.type === 'response.done');
     assert.equal(done.length, 1);
-    assert.deepEqual(done[0].response.usage, { input_tokens: 30, output_tokens: 12, total_tokens: 42 });
+    // The earlier tool turn had no usage message; the closing turn's usage lands on this response.
+    assert.deepEqual(done[0].response.usage, {
+      input_tokens: 30, output_tokens: 20, total_tokens: 50,
+      input_token_details: { text_tokens: 10, audio_tokens: 20, image_tokens: 0 },
+      output_token_details: { text_tokens: 8, audio_tokens: 12, reasoning_tokens: 8 }
+    });
     const assistantDone = events.filter((event) => event.type === 'transcript.done' && event.role === 'assistant').map((event) => event.transcript);
     assert.deepEqual(assistantDone, ['Let me check.', 'It shipped.']);
 
@@ -518,4 +533,42 @@ test('GeminiLiveAdapter camera: proactive auto-start, frames, mute keeps video, 
     runtime.document = original.document;
     browser.restore();
   }
+});
+
+test('Gemini usage is split by modality and priced per token type', () => {
+  // A real usageMetadata message from gemini-4-live (LOW thinking, one spoken reply).
+  const real = normalizeGeminiUsage({ promptTokenCount: 69, responseTokenCount: 77, totalTokenCount: 187, promptTokensDetails: [{ modality: 'TEXT', tokenCount: 44 }], responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 77 }], thoughtsTokenCount: 41 });
+  assert.deepEqual(real, {
+    input_tokens: 69, output_tokens: 118, total_tokens: 187,
+    input_token_details: { text_tokens: 69, audio_tokens: 0, image_tokens: 0 },
+    output_token_details: { text_tokens: 41, audio_tokens: 77, reasoning_tokens: 41 }
+  });
+  const p = GEMINI_LIVE_PRICING;
+  const expected = (69 * p.textInputPer1M + 41 * p.textOutputPer1M + 77 * p.audioOutputPer1M) / 1e6;
+  assert.ok(Math.abs(estimateGeminiLiveCost(real)! - expected) < 1e-12);
+
+  // Camera frames bill at the image rate; audio in at the audio rate; tool-use prompt as text.
+  const withCamera = normalizeGeminiUsage({ promptTokenCount: 1300, toolUsePromptTokenCount: 50, responseTokenCount: 200, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1000 }, { modality: 'IMAGE', tokenCount: 258 }, { modality: 'TEXT', tokenCount: 42 }], responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 200 }] })!;
+  assert.deepEqual(withCamera.input_token_details, { text_tokens: 92, audio_tokens: 1000, image_tokens: 258 });
+  assert.equal(withCamera.input_tokens, 1350);
+  const summed = addGeminiUsage(real, withCamera)!;
+  assert.equal(summed.output_token_details.audio_tokens, 277);
+  assert.equal(normalizeGeminiUsage({}), null);
+  // A split-less record is priced conservatively as audio.
+  assert.equal(estimateGeminiLiveCost({ input_tokens: 1_000_000, output_tokens: 1_000_000 }), p.audioInputPer1M + p.audioOutputPer1M);
+
+  // End to end into the conversation receipt.
+  const receipts: any[][] = [];
+  const builder = new VoiceReceiptBuilder(() => ({ policyMode: 'rag', voiceModel: 'gemini_live', checkpoint: null }), (list) => receipts.push(list));
+  builder.userTurn('Hi there');
+  builder.responseUsage(withCamera as any);
+  builder.responseUsage(real as any);
+  const latest = receipts.at(-1)!.at(-1);
+  assert.equal(latest.voiceUsage.inputImageTokens, 258);
+  assert.equal(latest.voiceUsage.inputAudioTokens, 1000);
+  assert.equal(latest.voiceUsage.outputAudioTokens, 277);
+  const cost = voiceReceiptCost(latest);
+  assert.ok(Math.abs(cost.total - (estimateGeminiLiveCost(withCamera)! + estimateGeminiLiveCost(real)!)) < 1e-12);
+  assert.ok(cost.total > 0);
+  assert.equal(cost.estimated, true);
 });

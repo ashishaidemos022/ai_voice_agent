@@ -41,11 +41,13 @@ export async function recordUsageEvent(options: {
   model?: string | null;
   usage?: UsageCounts | null;
   metadata?: Record<string, any>;
+  /** A provider-aware cost (e.g. split by audio/text/image) that overrides the text-rate estimate. */
+  costUsd?: number | null;
 }) {
   const { userId, source, model, usage, metadata } = options;
   if (!userId || !usage) return;
 
-  const costUsd = estimateUsageCost(model ?? '', usage.inputTokens, usage.outputTokens);
+  const costUsd = options.costUsd ?? estimateUsageCost(model ?? '', usage.inputTokens, usage.outputTokens);
 
   try {
     const { error } = await supabase.from('va_usage_events').insert({

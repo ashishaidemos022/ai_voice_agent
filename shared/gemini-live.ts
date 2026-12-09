@@ -385,6 +385,9 @@ export function parseGeminiServerMessage(raw: string): GeminiServerEvent[] {
   const activity = message.voiceActivity as Json | undefined;
   if (activity?.voiceActivityType === 'ACTIVITY_START') events.push({ type: 'activity_start' });
   if (activity?.voiceActivityType === 'ACTIVITY_END') events.push({ type: 'activity_end' });
+  // usageMetadata arrives in the same message as turnComplete/interactionStatus IDLE (verified
+  // live), so it must be seen before the events that close the response it belongs to.
+  if (message.usageMetadata && typeof message.usageMetadata === 'object') events.push({ type: 'usage', usage: message.usageMetadata as Json });
   const content = message.serverContent as Json | undefined;
   if (content && typeof content === 'object') {
     const transcription = (value: unknown) => {
@@ -441,7 +444,6 @@ export function parseGeminiServerMessage(raw: string): GeminiServerEvent[] {
       resumable: Boolean(resumption.resumable)
     });
   }
-  if (message.usageMetadata && typeof message.usageMetadata === 'object') events.push({ type: 'usage', usage: message.usageMetadata as Json });
   const error = message.error as Json | undefined;
   if (error && typeof error === 'object') events.push({ type: 'error', message: `${error.message ?? error.status ?? 'Gemini Live error'}` });
   return events;
@@ -496,4 +498,112 @@ export function geminiToolResponseMessage(id: string, name: string, output: unkn
   // scheduling is a FunctionResponse field (sibling of response). Gemini 4 Live rejects it at
   // setup-time validation, so the adapter never passes it; kept for other Live models.
   return JSON.stringify({ toolResponse: { functionResponses: [scheduling ? { id, name, response, scheduling } : { id, name, response }] } });
+}
+
+// ---- Pricing (paid tier, USD per 1M tokens) -------------------------------------------------
+// Gemini 4 Live bills per token, by modality. Rates as listed for gemini-4-live on the Gemini API
+// pricing page (checked via its published rate sheet on 2026-12-07); thinking tokens bill as text
+// output. Update here if Google changes them.
+export const GEMINI_LIVE_PRICING_EFFECTIVE_DATE = '2026-12-07';
+export const GEMINI_LIVE_PRICING = {
+  textInputPer1M: 0.75,
+  audioInputPer1M: 3.0,
+  imageInputPer1M: 1.0,
+  textOutputPer1M: 4.5,
+  audioOutputPer1M: 12.0
+} as const;
+
+/** The app's provider-neutral usage shape (OpenAI Realtime style), with Gemini's image tokens. */
+export type GeminiNormalizedUsage = {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  input_token_details: { text_tokens: number; audio_tokens: number; image_tokens: number };
+  output_token_details: { text_tokens: number; audio_tokens: number; reasoning_tokens: number };
+};
+
+type ModalityCount = { modality?: string; tokenCount?: number };
+const tokens = (value: unknown) => (Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0);
+
+function splitByModality(total: number, details: unknown) {
+  let audio = 0;
+  let image = 0;
+  let text = 0;
+  for (const entry of Array.isArray(details) ? (details as ModalityCount[]) : []) {
+    const count = tokens(entry?.tokenCount);
+    const modality = `${entry?.modality || ''}`.toUpperCase();
+    if (modality === 'AUDIO') audio += count;
+    else if (modality === 'IMAGE' || modality === 'VIDEO') image += count;
+    else text += count;
+  }
+  // Counts the breakdown leaves out (e.g. the system instruction) bill as text.
+  text += Math.max(0, total - audio - image - text);
+  return { audio, image, text };
+}
+
+/**
+ * Converts one Live API usageMetadata message (per model turn, verified against the live API)
+ * into the app's usage shape. Thinking tokens count as text output; tool-use prompt tokens as
+ * text input.
+ */
+export function normalizeGeminiUsage(meta: unknown): GeminiNormalizedUsage | null {
+  if (!meta || typeof meta !== 'object') return null;
+  const usage = meta as Record<string, unknown>;
+  const prompt = tokens(usage.promptTokenCount);
+  const response = tokens(usage.responseTokenCount ?? usage.candidatesTokenCount);
+  const thoughts = tokens(usage.thoughtsTokenCount);
+  const toolPrompt = tokens(usage.toolUsePromptTokenCount);
+  const input = splitByModality(prompt, usage.promptTokensDetails);
+  const output = splitByModality(response, usage.responseTokensDetails ?? usage.candidatesTokensDetails);
+  const inputTokens = prompt + toolPrompt;
+  const outputTokens = response + thoughts;
+  if (!inputTokens && !outputTokens) return null;
+  return {
+    input_tokens: inputTokens,
+    output_tokens: outputTokens,
+    total_tokens: tokens(usage.totalTokenCount) || inputTokens + outputTokens,
+    input_token_details: { text_tokens: input.text + toolPrompt, audio_tokens: input.audio, image_tokens: input.image },
+    output_token_details: { text_tokens: output.text + output.image + thoughts, audio_tokens: output.audio, reasoning_tokens: thoughts }
+  };
+}
+
+export function addGeminiUsage(a: GeminiNormalizedUsage | null, b: GeminiNormalizedUsage | null): GeminiNormalizedUsage | null {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    input_tokens: a.input_tokens + b.input_tokens,
+    output_tokens: a.output_tokens + b.output_tokens,
+    total_tokens: a.total_tokens + b.total_tokens,
+    input_token_details: {
+      text_tokens: a.input_token_details.text_tokens + b.input_token_details.text_tokens,
+      audio_tokens: a.input_token_details.audio_tokens + b.input_token_details.audio_tokens,
+      image_tokens: a.input_token_details.image_tokens + b.input_token_details.image_tokens
+    },
+    output_token_details: {
+      text_tokens: a.output_token_details.text_tokens + b.output_token_details.text_tokens,
+      audio_tokens: a.output_token_details.audio_tokens + b.output_token_details.audio_tokens,
+      reasoning_tokens: a.output_token_details.reasoning_tokens + b.output_token_details.reasoning_tokens
+    }
+  };
+}
+
+/** Estimated USD cost of a normalized Gemini 4 Live usage record. */
+export function estimateGeminiLiveCost(usage: Partial<GeminiNormalizedUsage> | null | undefined): number | null {
+  if (!usage) return null;
+  const input = usage.input_token_details;
+  const output = usage.output_token_details;
+  // Without a modality split, price conservatively as audio (the dominant, dearer modality).
+  const inputText = input ? tokens(input.text_tokens) : 0;
+  const inputAudio = input ? tokens(input.audio_tokens) : tokens(usage.input_tokens);
+  const inputImage = input ? tokens(input.image_tokens) : 0;
+  const outputText = output ? tokens(output.text_tokens) : 0;
+  const outputAudio = output ? tokens(output.audio_tokens) : tokens(usage.output_tokens);
+  const p = GEMINI_LIVE_PRICING;
+  return (
+    inputText * p.textInputPer1M +
+    inputAudio * p.audioInputPer1M +
+    inputImage * p.imageInputPer1M +
+    outputText * p.textOutputPer1M +
+    outputAudio * p.audioOutputPer1M
+  ) / 1_000_000;
 }

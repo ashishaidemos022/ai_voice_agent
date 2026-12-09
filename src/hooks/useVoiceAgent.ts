@@ -16,7 +16,7 @@ import { runRagAugmentation } from '../lib/rag-service';
 import { resolveModelPolicyRoute } from '../../shared/model-policy-routing';
 import type { RagAugmentationResult, RagMode } from '../types/rag';
 import type { AgentModelPolicyConfig, ModelRouteMetric } from '../types/agent-model-policy';
-import { VoiceReceiptBuilder, type VoiceTurnReceipt } from '../../shared/voice-receipts';
+import { estimateRealtimeResponseCost, VoiceReceiptBuilder, type VoiceTurnReceipt } from '../../shared/voice-receipts';
 import { configPresetToRealtimeConfig, getConfigPresetById } from '../lib/config-service';
 import { useAuth } from '../context/AuthContext';
 import { normalizeUsage, recordUsageEvent } from '../lib/usage-tracker';
@@ -980,6 +980,10 @@ export function useVoiceAgent(modelPolicy: AgentModelPolicyConfig = DEFAULT_MODE
           source: 'voice',
           model: configRef.current?.model || null,
           usage,
+          // Gemini bills audio, text and camera tokens at different rates; price the split.
+          costUsd: configRef.current?.voice_provider === 'gemini_live'
+            ? estimateRealtimeResponseCost('gemini_live', event?.response?.usage)
+            : undefined,
           metadata: {
             session_id: sessionIdRef.current,
             agent_preset_id: activeConfigIdRef.current

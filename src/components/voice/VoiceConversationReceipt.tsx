@@ -9,6 +9,7 @@ import {
   type VoiceTurnReceipt
 } from '../../../shared/voice-receipts';
 import { OPENAI_PRICING_EFFECTIVE_DATE } from '../../../shared/openai-models';
+import { GEMINI_LIVE_PRICING, GEMINI_LIVE_PRICING_EFFECTIVE_DATE } from '../../../shared/gemini-live';
 import { cn } from '../../lib/utils';
 
 type SavedVoiceRun = {
@@ -64,6 +65,7 @@ export function VoiceConversationReceipt({ receipts, final = false, historical =
   const latest = receipts[receipts.length - 1];
   const policyLabel = latest ? voicePolicyLabel(latest.policyMode, latest.checkpoint) : '';
   const runId = receipts[0]?.turnId || '';
+  const isGeminiCall = receipts.some((receipt) => receipt.voiceModel === 'gemini_live');
 
   useEffect(() => {
     if (!final || historical || !runId || !summary.workflowKey) return;
@@ -116,7 +118,9 @@ export function VoiceConversationReceipt({ receipts, final = false, historical =
             {summary.avgAdapterLatencyMs > 0 && ` · adapter avg ${formatLatency(summary.avgAdapterLatencyMs)}`}
           </p>
           <p className="mt-1 text-[10px] text-white/35">
-            Estimated voice model, retrieval, and adapter cost · hosted rates checked {OPENAI_PRICING_EFFECTIVE_DATE} · GPT-Live $0.05/min
+            {isGeminiCall
+              ? <>Estimated Gemini 4 Live cost · per 1M tokens: audio ${GEMINI_LIVE_PRICING.audioInputPer1M} in / ${GEMINI_LIVE_PRICING.audioOutputPer1M} out · text and thinking ${GEMINI_LIVE_PRICING.textInputPer1M} / ${GEMINI_LIVE_PRICING.textOutputPer1M} · camera ${GEMINI_LIVE_PRICING.imageInputPer1M} · rates checked {GEMINI_LIVE_PRICING_EFFECTIVE_DATE}</>
+              : <>Estimated voice model, retrieval, and adapter cost · hosted rates checked {OPENAI_PRICING_EFFECTIVE_DATE} · GPT-Live $0.05/min</>}
             {summary.unpricedStages > 0 && ` · ${summary.unpricedStages} unpriced ${summary.unpricedStages === 1 ? 'stage' : 'stages'} excluded`}
           </p>
         </div>
@@ -202,6 +206,7 @@ export function VoiceConversationReceipt({ receipts, final = false, historical =
                     {receipt.voiceUsage.responses > 0 && <>
                       <span className="pl-3">Audio tokens</span><span className="text-white/80">{receipt.voiceUsage.inputAudioTokens} in / {receipt.voiceUsage.outputAudioTokens} out</span>
                       <span className="pl-3">Text tokens</span><span className="text-white/80">{receipt.voiceUsage.inputTextTokens} in / {receipt.voiceUsage.outputTextTokens} out</span>
+                      {(receipt.voiceUsage.inputImageTokens ?? 0) > 0 && <><span className="pl-3">Camera tokens</span><span className="text-white/80">{receipt.voiceUsage.inputImageTokens} in</span></>}
                     </>}
                     {receipt.retrieval && <><span>Retrieval cost</span><span className="text-white/80">{stageCost(receipt.retrieval)}</span></>}
                     {receipt.adapter && <><span>Adapter cost</span><span className="text-white/80">{stageCost(receipt.adapter)}</span></>}

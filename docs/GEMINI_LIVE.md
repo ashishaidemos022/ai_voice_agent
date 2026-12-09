@@ -78,10 +78,28 @@ The agent's selected MCP, webhook and client tools become `functionDeclarations`
 - Gemini 4 Live: audio reply in about 0.4–0.55 s, tool call and answer with the result (`interactionStatus` IN_PROGRESS → IDLE), `contextUpdate` switching the reply language.
 - Gemini 4 Live Translate: English → Spanish audio with source and translated captions.
 
+### Pricing
+
+- Conversation receipts and the usage dashboard price Gemini calls from `usageMetadata`. The rates live in `GEMINI_LIVE_PRICING` in `shared/gemini-live.ts`.
+- Paid-tier rates per 1M tokens, checked 2026-12-07:
+
+  | Token type | Input | Output |
+  |---|---|---|
+  | Audio | $3.00 | $12.00 |
+  | Text | $0.75 | $4.50 |
+  | Image (camera) | $1.00 | — |
+
+  - Thinking tokens are billed at the text output rate.
+- Each `usageMetadata` message covers one model turn and splits tokens by modality (`promptTokensDetails` / `responseTokensDetails`).
+  - Tokens the breakdown leaves out, such as the system instruction, are priced as text.
+  - `thoughtsTokenCount` is priced as text output.
+- Usage arrives in the same message as `turnComplete` and `interactionStatus: IDLE`, so the parser emits it first and it is counted on the right turn.
+- Live Translate is priced separately: about $3.50 in and $21.00 out per 1M tokens. The Live Translation page does not show a cost yet.
+
 ### Known gaps
 
 - **Turn-latency metrics:** the Gemini Developer API does not send server VAD edges (`voiceActivity` is Vertex-only), so "user stopped speaking" is taken from the first model output. Receipts and benchmarks therefore understate Gemini's response latency. When the server does send `voiceActivity`, the adapter uses it.
-- **Cost:** `usageMetadata` token counts go to the usage dashboard. They are per model turn (verified against the live API), so the adapter sums them over each response. There is no `gemini-4-live` price entry, because the announcement gives no pricing, so cost shows as unavailable.
+- **Cost:** see *Pricing* below.
 
 ### Not yet supported
 

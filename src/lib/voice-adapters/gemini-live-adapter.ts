@@ -18,6 +18,9 @@ import {
   geminiToolResponseMessage,
   geminiVideoMessage,
   normalizeGeminiThinkingLevel,
+  normalizeGeminiUsage,
+  addGeminiUsage,
+  type GeminiNormalizedUsage,
   parseGeminiServerMessage,
   type GeminiServerEvent
 } from '../../../shared/gemini-live';
@@ -80,7 +83,7 @@ export class GeminiLiveAdapter implements VoiceAdapter {
   private responseInterrupted = false;
   private suppressAudio = false;
   private interactionInProgress = false;
-  private pendingUsage: Record<string, number> | null = null;
+  private pendingUsage: GeminiNormalizedUsage | null = null;
   private toolNames = new Map<string, string>();
   private contextNotes: string[] = [];
   private notesSinceLastTurn = false;
@@ -575,20 +578,9 @@ export class GeminiLiveAdapter implements VoiceAdapter {
       case 'generation_complete':
         break;
       case 'usage': {
-        const usage = event.usage as Record<string, unknown>;
-        const input = Number(usage.promptTokenCount ?? 0);
-        const output = Number(usage.responseTokenCount ?? usage.candidatesTokenCount ?? 0);
-        const total = Number(usage.totalTokenCount ?? input + output);
         // usageMetadata is per model turn (verified live), and one response can span several
-        // turns around async tool calls, so the counts are summed until response.done.
-        if (input || output || total) {
-          const prior = this.pendingUsage;
-          this.pendingUsage = {
-            input_tokens: (prior?.input_tokens ?? 0) + input,
-            output_tokens: (prior?.output_tokens ?? 0) + output,
-            total_tokens: (prior?.total_tokens ?? 0) + total
-          };
-        }
+        // turns around async tool calls, so the modality split is summed until response.done.
+        this.pendingUsage = addGeminiUsage(this.pendingUsage, normalizeGeminiUsage(event.usage));
         break;
       }
       case 'resumption_update':

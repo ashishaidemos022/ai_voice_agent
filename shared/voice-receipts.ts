@@ -1,4 +1,5 @@
 import { getOpenAIModelPricing, OPENAI_VOICE_DURATION_PRICING, type OpenAIModelId } from './openai-models.ts';
+import { estimateGeminiLiveCost, isGeminiLiveModel } from './gemini-live.ts';
 
 export type VoicePolicyMode = 'rag' | 'adapter' | 'automatic';
 export type VoiceTurnRoute = 'voice' | 'rag' | 'adapter';
@@ -28,6 +29,8 @@ export type VoiceModelUsage = {
   cachedInputTokens: number;
   outputTextTokens: number;
   outputAudioTokens: number;
+  /** Camera-frame tokens (Gemini Live video); absent on older receipts. */
+  inputImageTokens?: number;
   /** Session seconds billed by duration-priced voice models (e.g. GPT-Live). */
   durationSeconds: number;
   /** Null when the voice model has no token pricing (e.g. duration-billed or third-party voice). */
@@ -59,6 +62,8 @@ type RealtimeUsage = {
   input_token_details?: {
     text_tokens?: number;
     audio_tokens?: number;
+    /** Camera frames (Gemini Live). */
+    image_tokens?: number;
     cached_tokens?: number;
     cached_tokens_details?: { text_tokens?: number; audio_tokens?: number };
   };
@@ -69,6 +74,8 @@ const count = (value: unknown) => (Number.isFinite(value) ? Math.max(0, Number(v
 
 /** Estimates one realtime response's cost from its text/audio token split. */
 export function estimateRealtimeResponseCost(model: string | null | undefined, usage: RealtimeUsage | null | undefined): number | null {
+  // Receipts carry the provider name ('gemini_live') for non-OpenAI voices.
+  if (model === 'gemini_live' || isGeminiLiveModel(model)) return usage ? estimateGeminiLiveCost(usage as Parameters<typeof estimateGeminiLiveCost>[0]) : null;
   const pricing = getOpenAIModelPricing(model);
   if (!pricing || !usage || pricing.audioInputPer1M == null || pricing.audioOutputPer1M == null) return null;
   const input = usage.input_token_details || {};
@@ -208,6 +215,7 @@ export class VoiceReceiptBuilder {
       responses: prior.responses + 1,
       inputTextTokens: prior.inputTextTokens + count(input.text_tokens ?? (input.audio_tokens == null ? usage.input_tokens : 0)),
       inputAudioTokens: prior.inputAudioTokens + count(input.audio_tokens),
+      inputImageTokens: (prior.inputImageTokens ?? 0) + count(input.image_tokens),
       cachedInputTokens: prior.cachedInputTokens + count(input.cached_tokens),
       outputTextTokens: prior.outputTextTokens + count(output.text_tokens ?? (output.audio_tokens == null ? usage.output_tokens : 0)),
       outputAudioTokens: prior.outputAudioTokens + count(output.audio_tokens),
