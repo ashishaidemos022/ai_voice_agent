@@ -37,7 +37,13 @@ The camera preview is not mirrored for this agent (`video_quality: "high"`), so 
 
 The agent speaks first: `voice_provider_config.greet_on_connect` makes the app cue a warm greeting as soon as the call connects (only on a fresh connect, not after a resume). The voice is Sulafat ("warm").
 
-Because proactive video is on, the agent keeps watching between turns. If a second person walks into the frame or speaks, it greets them, explains a verification is in progress, and asks that only the license holder stay on camera. In live tests with generated webcam frames it reacted within about 10 seconds with the caller silent, and did not react while the caller was alone. It only verifies the person who started the call.
+Because proactive video is on, the agent keeps watching between turns. If a second person walks into the frame or speaks, it raises it with the caller ("I notice someone just joined you there. Is everything okay?"), asks the caller to have them step out of view, and waits for the caller to confirm before continuing. In live tests with generated webcam frames it reacted within about 10 seconds with the caller silent, and did not react while the caller was alone. It only verifies the person who started the call.
+
+### Why this agent runs at MINIMAL thinking
+
+Above MINIMAL, Gemini 4 Live tools are `NON_BLOCKING`: the model keeps talking while the check runs. In a live call that let it announce "verified" while the registry had returned "retry" (once before the result even arrived). At MINIMAL, `verify_drivers_license` is `BLOCKING`, so the model waits for the verdict. Live re-tests read every field correctly and spoke only the returned verdict. Keep `thinking_level` at `MINIMAL` for this agent.
+
+The spoken verdict is still the model relaying the tool result. The record of truth is `va_id_verification_checks`.
 
 ### Clearing a lockout while testing
 
