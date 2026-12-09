@@ -9,6 +9,8 @@ interface GeminiCameraStageProps {
   agentState: AgentState;
   /** What Gemini is saying right now, shown as a caption over the video. */
   caption?: string;
+  /** Fill the parent's height instead of keeping a 16:9 box. */
+  fill?: boolean;
 }
 
 const ringByState: Partial<Record<AgentState, string>> = {
@@ -32,7 +34,7 @@ function tailCaption(text: string, max = 160): string {
   return `…${space > 0 ? cut.slice(space + 1) : cut}`;
 }
 
-export function GeminiCameraStage({ camera, agentState, caption }: GeminiCameraStageProps) {
+export function GeminiCameraStage({ camera, agentState, caption, fill = false }: GeminiCameraStageProps) {
   const { state, toggle, flip } = camera;
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -50,10 +52,10 @@ export function GeminiCameraStage({ camera, agentState, caption }: GeminiCameraS
 
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl border border-white/10 bg-black ring-2 ring-transparent transition-all duration-300 ${live ? ringByState[agentState] ?? '' : ''}`}
+      className={`relative overflow-hidden rounded-2xl border border-white/10 bg-black ring-2 ring-transparent transition-all duration-300 ${fill ? 'h-full' : ''} ${live ? ringByState[agentState] ?? '' : ''}`}
       aria-label="Camera view shared with Gemini"
     >
-      <div className="relative aspect-video max-h-[420px] w-full">
+      <div className={`relative w-full ${fill ? 'h-full' : 'aspect-video max-h-[420px]'}`}>
         <video
           ref={videoRef}
           muted

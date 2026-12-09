@@ -24,7 +24,6 @@ import type { VoiceMetricsSnapshot, VoiceTurnMetric } from '../../lib/voice-metr
 import type { VoiceProviderMetrics } from '../../hooks/useVoiceAgent';
 import { AIAvatar } from './AIAvatar';
 import { AgentStatusBar } from './AgentStatusBar';
-import { GeminiCameraStage } from './GeminiCameraStage';
 import type { GeminiCameraControls } from '../../hooks/useGeminiCamera';
 
 interface VoiceInteractionAreaProps {
@@ -40,10 +39,8 @@ interface VoiceInteractionAreaProps {
   voiceMetrics: VoiceMetricsSnapshot;
   providerMetrics: VoiceProviderMetrics;
   onToggle: () => void;
-  /** Present during a Gemini Live call: the camera Gemini can see. */
+  /** Present during a Gemini Live call: drives the Camera on/off control (the view is rendered by the page). */
   camera?: GeminiCameraControls | null;
-  /** The agent's in-progress reply, captioned over the camera view. */
-  assistantCaption?: string;
 }
 
 type RuntimeStage = {
@@ -429,8 +426,7 @@ export function VoiceInteractionArea({
   voiceMetrics,
   providerMetrics,
   onToggle,
-  camera = null,
-  assistantCaption
+  camera = null
 }: VoiceInteractionAreaProps) {
   const cameraOn = camera ? camera.state.status === 'live' || camera.state.status === 'starting' : false;
   const heights = buildWaveHeights(waveformData, volume);
@@ -504,7 +500,7 @@ export function VoiceInteractionArea({
       ];
 
   return (
-    <section className="relative w-full rounded-3xl overflow-hidden bg-slate-950 shadow-2xl border border-white/10">
+    <section className="relative w-full flex-none rounded-3xl overflow-hidden bg-slate-950 shadow-2xl border border-white/10">
       <div className="absolute inset-0 opacity-80" style={{ backgroundImage: 'radial-gradient(circle at 8% 12%, rgba(34,211,238,0.12), transparent 28%), radial-gradient(circle at 78% 5%, rgba(139,92,246,0.16), transparent 32%), radial-gradient(circle at 90% 85%, rgba(245,158,11,0.08), transparent 28%)' }} />
       <div className="relative p-5 lg:p-6 space-y-5">
         <header className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
@@ -529,8 +525,6 @@ export function VoiceInteractionArea({
           </div>
           <AgentStatusBar state={agentState} isConnected={isConnected} />
         </header>
-
-        {camera && <GeminiCameraStage camera={camera} agentState={agentState} caption={assistantCaption} />}
 
         <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-3.5 lg:p-4">
           <div className="flex items-center justify-between gap-3 mb-3">

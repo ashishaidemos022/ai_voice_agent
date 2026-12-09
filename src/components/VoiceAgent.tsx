@@ -16,6 +16,7 @@ import { TopBar } from './layout/TopBar';
 import { WorkspaceSidePanels } from './layout/WorkspaceSidePanels';
 import { VoiceInteractionArea } from './voice/VoiceInteractionArea';
 import { useGeminiCamera } from '../hooks/useGeminiCamera';
+import { GeminiCameraStage } from './voice/GeminiCameraStage';
 import { VoiceEmbedPanel } from './voice/VoiceEmbedPanel';
 import { VoiceConversationReceipt } from './voice/VoiceConversationReceipt';
 import type { VoiceTurnReceipt } from '../../shared/voice-receipts';
@@ -1127,7 +1128,7 @@ export function VoiceAgent({
                   ) : (
                     <div className="flex flex-col p-6 gap-6 h-full overflow-hidden">
                       <div className="flex-1 grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] gap-6 min-h-0 overflow-hidden">
-                        <div className="flex flex-col gap-4 min-h-0 overflow-y-auto pr-1 pb-2">
+                        <div className="flex flex-col gap-4 min-h-0 overflow-y-auto pr-1 pb-2 [&>*]:shrink-0">
                           {error && <p role="alert" className="rounded-xl border border-rose-300/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">{error}</p>}
                           <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-slate-950/60 px-4 py-3">
                             <div className="flex items-center gap-3">
@@ -1229,17 +1230,26 @@ export function VoiceAgent({
                                 </Card>
                               ) : (
                                 <>
-                                  <div className="h-[clamp(360px,48vh,560px)] min-h-[360px] flex-none overflow-hidden">
-                                    <ConversationThread
-                                      key="current"
-                                      messages={messages}
-                                      isProcessing={isProcessing}
-                                      liveAssistantTranscript={liveAssistantTranscript}
-                                      liveUserTranscript={liveUserTranscript}
-                                      agentState={agentState}
-                                      a2uiEnabled={Boolean(config?.a2ui_enabled)}
-                                      onA2UIEvent={sendA2UIEvent}
-                                    />
+                                  {/* Gemini calls put the camera beside the conversation, at the top, so
+                                      the caller sees what Gemini sees without scrolling. */}
+                                  <div className={cn('flex-none', geminiCamera && 'grid grid-cols-1 lg:grid-cols-2 gap-4')}>
+                                    {geminiCamera && (
+                                      <div className="h-[clamp(260px,40vh,520px)]">
+                                        <GeminiCameraStage camera={geminiCamera} agentState={agentState} caption={liveAssistantTranscript} fill />
+                                      </div>
+                                    )}
+                                    <div className={cn('min-h-[260px] overflow-hidden', geminiCamera ? 'h-[clamp(260px,40vh,520px)]' : 'h-[clamp(360px,48vh,560px)] min-h-[360px]')}>
+                                      <ConversationThread
+                                        key="current"
+                                        messages={messages}
+                                        isProcessing={isProcessing}
+                                        liveAssistantTranscript={liveAssistantTranscript}
+                                        liveUserTranscript={liveUserTranscript}
+                                        agentState={agentState}
+                                        a2uiEnabled={Boolean(config?.a2ui_enabled)}
+                                        onA2UIEvent={sendA2UIEvent}
+                                      />
+                                    </div>
                                   </div>
 
                                   <VoiceInteractionArea
@@ -1256,7 +1266,6 @@ export function VoiceAgent({
                                     voiceMetrics={voiceMetrics}
                                     providerMetrics={providerMetrics}
                                     camera={geminiCamera}
-                                    assistantCaption={liveAssistantTranscript}
                                   />
                                 </>
                               )}
@@ -1278,7 +1287,7 @@ export function VoiceAgent({
                           )}
                         </div>
 
-                        <div className="flex flex-col gap-4 min-h-0 overflow-y-auto pr-1 pb-2">
+                        <div className="flex flex-col gap-4 min-h-0 overflow-y-auto pr-1 pb-2 [&>*]:shrink-0">
                           {isEvaluatorOpen && (
                             // Stays mounted while History is shown so switching views never aborts a live run.
                             <div hidden={viewMode !== 'current'}>
