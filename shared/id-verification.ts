@@ -56,7 +56,9 @@ export const ID_VERIFICATION_TOOL_PARAMETERS = {
       description: `Signs of a fake or of a non-physical card that you actually observed; empty if none. ${Object.entries(ID_VISUAL_FLAGS).map(([flag, info]) => `${flag}: ${info.description}`).join(' ')}`
     }
   },
-  required: ['license_number', 'issuing_state', 'first_name', 'last_name', 'date_of_birth', 'expiration_date', 'read_confidence', 'tilt_check_done', 'visual_flags']
+  // visual_flags is deliberately optional: a genuine card has none, and the app's argument
+  // normalizer treats an empty array as a missing value. Absent means "none observed".
+  required: ['license_number', 'issuing_state', 'first_name', 'last_name', 'date_of_birth', 'expiration_date', 'read_confidence', 'tilt_check_done']
 } as const;
 
 // The agent's instructions live in its va_agent_configs row (seeded by migration

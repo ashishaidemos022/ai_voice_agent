@@ -582,7 +582,7 @@ test('Gemini usage is split by modality and priced per token type', () => {
   assert.equal(cost.estimated, true);
 });
 
-test('ID verification: high video quality, tool schema Gemini accepts, and redaction of personal data', () => {
+test('ID verification: high video quality, tool schema Gemini accepts, and redaction of personal data', async () => {
   const high = buildGeminiLiveLockedSetup({ instructions: 'Verify IDs', providerConfig: { thinking_level: 'LOW', proactive_video: true, video_quality: 'high' } }) as any;
   assert.equal(high.generationConfig.mediaResolution, 'MEDIA_RESOLUTION_HIGH');
   const standard = buildGeminiLiveLockedSetup({ instructions: 'x', providerConfig: { proactive_video: true } }) as any;
@@ -597,6 +597,14 @@ test('ID verification: high video quality, tool schema Gemini accepts, and redac
   const [declaration] = buildGeminiFunctionDeclarations([{ name: ID_VERIFICATION_TOOL_NAME, description: 'x', parameters: ID_VERIFICATION_TOOL_PARAMETERS }], 'LOW');
   assert.equal(declaration.name, 'verify_drivers_license');
   assert.equal(declaration.behavior, 'NON_BLOCKING');
+  // Regression: a genuine card has no flags. The app's normalizer drops empty arrays, so
+  // visual_flags must not be required or every clean card is rejected before the lookup.
+  const { normalizeMCPArguments } = await import('../src/lib/mcp-normalizer.ts');
+  const clean = normalizeMCPArguments(ID_VERIFICATION_TOOL_NAME, ID_VERIFICATION_TOOL_PARAMETERS as any, {
+    license_number: 'D4829156', issuing_state: 'CA', first_name: 'Marisol', last_name: 'Rivera',
+    date_of_birth: '1991-07-22', expiration_date: '2029-03-14', read_confidence: 'high', tilt_check_done: true, visual_flags: []
+  }, { redactLogs: true });
+  assert.equal(clean.license_number, 'D4829156');
   const flagEnum = (ID_VERIFICATION_TOOL_PARAMETERS.properties.visual_flags.items as any).enum;
   assert.deepEqual([...flagEnum].sort(), Object.keys(ID_VISUAL_FLAGS).sort());
 

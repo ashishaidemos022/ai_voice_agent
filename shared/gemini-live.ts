@@ -160,6 +160,8 @@ export type GeminiLiveProviderConfig = {
   proactive_video?: boolean;
   /** 'high' sends sharper camera frames for reading documents; see GEMINI_VIDEO_CAPTURE. */
   video_quality?: string;
+  /** Speak a greeting as soon as the call connects instead of waiting for the caller. */
+  greet_on_connect?: boolean;
 };
 
 export type GeminiToolSchema = {
@@ -490,6 +492,9 @@ export function geminiVideoMessage(base64Jpeg: string): string {
 export function geminiAudioStreamEndMessage(): string {
   return JSON.stringify({ realtimeInput: { audioStreamEnd: true } });
 }
+
+/** Sent once on a fresh connect when greet_on_connect is set; the model answers with its greeting. */
+export const GEMINI_GREETING_CUE = '(The call has just connected and the caller is listening. Greet them now, warmly and briefly, as your instructions describe.)';
 
 export function geminiTextMessage(text: string): string {
   return JSON.stringify({ realtimeInput: { text } });

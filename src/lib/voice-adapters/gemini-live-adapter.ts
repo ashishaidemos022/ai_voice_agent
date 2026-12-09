@@ -17,6 +17,7 @@ import {
   geminiContextUpdateMessage,
   geminiSystemInstruction,
   geminiTextMessage,
+  GEMINI_GREETING_CUE,
   geminiToolResponseMessage,
   geminiVideoMessage,
   normalizeGeminiThinkingLevel,
@@ -177,6 +178,13 @@ export class GeminiLiveAdapter implements VoiceAdapter {
             if (!resumed) {
               this.emit('connected', { type: 'connected' });
               this.emit('session.updated', { type: 'session.updated' });
+              // Agents that open the conversation greet once, on the first connect only (a
+              // resumed session continues mid-conversation). The short delay lets playback start.
+              if (this.config.voice_provider_config?.greet_on_connect) {
+                window.setTimeout(() => {
+                  if (generation === this.generation && this.isConnected()) socket.send(geminiTextMessage(GEMINI_GREETING_CUE));
+                }, 400);
+              }
             }
             resolve();
             continue;

@@ -33,6 +33,12 @@ The one re-read exists because a webcam can get a single character wrong even wh
 
 The camera preview is not mirrored for this agent (`video_quality: "high"`), so the card reads correctly on screen and in recordings.
 
+### Greeting and other people on camera
+
+The agent speaks first: `voice_provider_config.greet_on_connect` makes the app cue a warm greeting as soon as the call connects (only on a fresh connect, not after a resume). The voice is Sulafat ("warm").
+
+Because proactive video is on, the agent keeps watching between turns. If a second person walks into the frame or speaks, it greets them, explains a verification is in progress, and asks that only the license holder stay on camera. In live tests with generated webcam frames it reacted within about 10 seconds with the caller silent, and did not react while the caller was alone. It only verifies the person who started the call.
+
 ### Clearing a lockout while testing
 
 Five failed checks of one license within 10 minutes lock it, which can happen while you record takes. To clear it:
