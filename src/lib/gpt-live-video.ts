@@ -28,7 +28,11 @@ export class GPTLiveVideoController {
   };
 
   /** Tells the live model what it is (or is no longer) looking at. */
-  constructor(private readonly notify: (text: string) => void) {}
+  private readonly notify: (text: string) => void;
+
+  constructor(notify: (text: string) => void) {
+    this.notify = notify;
+  }
 
   /** Adds the video transceiver. Call before createOffer. */
   attach(pc: RTCPeerConnection): void {
@@ -121,7 +125,7 @@ export class GPTLiveVideoController {
       }
     } catch (error) {
       if (generation !== this.generation) return;
-      const name = error instanceof DOMException ? error.name : '';
+      const name = error && typeof error === 'object' && 'name' in error ? String(error.name) : '';
       const message = name === 'NotAllowedError'
         ? source === 'camera'
           ? 'Camera permission was denied. Allow it in the browser address bar, then try again.'
@@ -129,9 +133,15 @@ export class GPTLiveVideoController {
         : name === 'NotFoundError'
           ? 'No camera was found.'
           : error instanceof Error ? error.message : 'Video unavailable';
-      // A cancelled screen picker is not an error worth a red banner: fall back to what was live.
+      // The previous track is still on the sender, so the model is still watching it: say so
+      // instead of showing the tile as off (a cancelled picker or denied permission on a switch).
+      if (this.track && previousSource) {
+        this.setState({ status: 'live', source: previousSource, error: null });
+        if (!(source === 'screen' && name === 'NotAllowedError')) console.warn('[GPT-Live video]', message);
+        return;
+      }
       if (source === 'screen' && name === 'NotAllowedError') {
-        this.setState({ status: this.track ? 'live' : 'off', source: previousSource ?? 'camera', error: null });
+        this.setState({ status: 'off', source: 'camera', error: null });
         return;
       }
       this.setState({ status: 'error', stream: null, error: message });

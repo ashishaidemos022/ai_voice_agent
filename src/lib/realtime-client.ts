@@ -1428,6 +1428,8 @@ export class RealtimeAPIClient {
   disconnect(): void {
     if (this.usesGPTLive && this.liveSessionStarted && this.dataChannel?.readyState === 'open' && !this.intentionalClose) {
       this.intentionalClose = true;
+      // Stop the camera / screen share now rather than after session.closed arrives.
+      this.liveVideo?.detach();
       this.send({ type: 'session.close', event_id: crypto.randomUUID() });
       this.liveCloseTimer = window.setTimeout(() => this.forceDisconnect(), 3_000);
       return;
