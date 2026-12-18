@@ -1229,9 +1229,14 @@ export function SettingsPanel({
                     >
                       <option value={OPENAI_MODELS.chat.default}>GPT 5.6 Terra · balanced</option>
                       <option value={OPENAI_MODELS.chat.frontier}>GPT 5.6 Sol · deeper reasoning</option>
+                      <option value={OPENAI_MODELS.chat.astra}>GPT-6.3 Astra · flagship reasoning, slower</option>
                       <option value={OPENAI_MODELS.chat.economy}>GPT 5.6 Luna · lower latency</option>
                     </select>
-                    <p className="text-xs text-white/50 mt-1">Backend usage is billed separately from the live voice session.</p>
+                    <p className="text-xs text-white/50 mt-1">
+                      {config.voice_provider_config?.backend_model === OPENAI_MODELS.chat.astra
+                        ? 'Astra is OpenAI’s flagship ($8 / $40 per 1M tokens) and the slowest option; callers wait while it works. Backend usage is billed separately from the live voice session.'
+                        : 'Backend usage is billed separately from the live voice session.'}
+                    </p>
                     {supportsGPTLiveVideo(config.model) && (
                       <div className="mt-3">
                         <label className="text-sm font-semibold text-white/80">Speech eagerness</label>

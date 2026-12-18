@@ -94,6 +94,7 @@ test('GPT-Live 1.2 is the default and adds speech eagerness, video guidance and 
   assert.equal('speech_eagerness' in gptLiveSession({ model: 'gpt-live-1.2', speechEagerness: 'turbo' }), false);
   assert.equal(gptLiveSession({ model: 'gpt-live-1', voice: 'aabha', speechEagerness: 'high' }).audio.output.voice, 'quartz');
   assert.equal('speech_eagerness' in gptLiveSession({ model: 'gpt-live-1', speechEagerness: 'high' }), false);
+  assert.equal(gptLiveSession({ backendModel: 'gpt-6.3-astra' }).delegation.responses.model, 'gpt-6.3-astra');
 });
 
 test('stored GPT-Live versions are kept; only 1.2 negotiates video', () => {

@@ -10,6 +10,8 @@ export const OPENAI_MODELS = {
     legacyFallback: 'gpt-realtime-1.5'
   },
   chat: {
+    /** GPT-6.3 Astra: OpenAI's flagship reasoning model; text output, used as a GPT-Live delegated backend. */
+    astra: 'gpt-6.3-astra',
     frontier: 'gpt-5.6-sol',
     default: 'gpt-5.6-terra',
     economy: 'gpt-5.6-luna',
@@ -62,6 +64,12 @@ export const OPENAI_MODEL_PRICING: Partial<Record<OpenAIModelId, ModelPricing>> 
     audioInputPer1M: 32,
     cachedAudioInputPer1M: 0.4,
     audioOutputPer1M: 64
+  },
+  // Short-context rate; above 272K input tokens the whole request bills at $16 / $0.80 / $60.
+  'gpt-6.3-astra': {
+    textInputPer1M: 8,
+    cachedTextInputPer1M: 0.4,
+    textOutputPer1M: 40
   },
   'gpt-5.6-sol': {
     textInputPer1M: 5,
