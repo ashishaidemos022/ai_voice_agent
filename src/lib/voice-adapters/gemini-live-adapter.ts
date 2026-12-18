@@ -63,6 +63,12 @@ export interface GeminiCameraState {
   canSwitch: boolean;
   /** Document agents (video_quality high): show the preview unmirrored so printed text reads correctly. */
   documentMode: boolean;
+  /** Which model is watching. Gemini when omitted. */
+  provider?: 'gemini' | 'gpt-live';
+  /** What is being shared: the camera (default) or a screen/window (GPT-Live only). */
+  source?: 'camera' | 'screen';
+  /** The browser can share a screen and the provider accepts it. */
+  canScreenShare?: boolean;
 }
 
 export class GeminiLiveAdapter implements VoiceAdapter {

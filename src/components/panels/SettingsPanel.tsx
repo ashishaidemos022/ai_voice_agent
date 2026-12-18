@@ -32,7 +32,7 @@ import { Button } from '../ui/Button';
 import { Card, CardHeader } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { ToolSelectionPanel } from '../settings/ToolSelectionPanel';
-import { isGPTLiveModel, OPENAI_MODELS } from '../../../shared/openai-models';
+import { isGPTLiveModel, OPENAI_MODELS, supportsGPTLiveVideo } from '../../../shared/openai-models';
 import { ELEVENLABS_REALTIME_MODELS } from '../../../shared/elevenlabs-realtime-models';
 import {
   normalizeXAIVoiceLanguage,
@@ -127,6 +127,41 @@ const GPT_LIVE_VOICE_OPTIONS = [
   { value: 'delta', label: 'Delta', description: 'Southern U.S. English · feminine' },
   { value: 'cinder', label: 'Cinder', description: 'Southern U.S. English · masculine' }
 ];
+
+/** GPT-Live 1.2 adds these to the original 12 (OpenAI live-conversations voice table, Dec 2026). */
+const GPT_LIVE_1_2_VOICE_OPTIONS = [
+  ...GPT_LIVE_VOICE_OPTIONS,
+  { value: 'marin', label: 'Marin', description: 'OpenAI default voice' },
+  { value: 'pearl', label: 'Pearl', description: 'Australian English · feminine' },
+  { value: 'halo', label: 'Halo', description: 'British English · feminine' },
+  { value: 'aabha', label: 'Aabha', description: 'Indian English · feminine' },
+  { value: 'yomna', label: 'Yomna', description: 'Egyptian Arabic · feminine' },
+  { value: 'nader', label: 'Nader', description: 'Egyptian Arabic · masculine' },
+  { value: 'calandria', label: 'Calandria', description: 'Argentine Spanish · feminine' },
+  { value: 'compas', label: 'Compás', description: 'Argentine Spanish · masculine' },
+  { value: 'hornero', label: 'Hornero', description: 'Argentine Spanish · masculine' },
+  { value: 'luciernaga', label: 'Luciérnaga', description: 'Mexican Spanish · feminine' },
+  { value: 'destello', label: 'Destello', description: 'Mexican Spanish · masculine' },
+  { value: 'senda', label: 'Senda', description: 'Spain Spanish · feminine' },
+  { value: 'lino', label: 'Lino', description: 'Spain Spanish · masculine' },
+  { value: 'nuri', label: 'Nuri', description: 'German · feminine' },
+  { value: 'juni', label: 'Juni', description: 'German · feminine' },
+  { value: 'flitz', label: 'Flitz', description: 'German · masculine' },
+  { value: 'brise', label: 'Brise', description: 'French · feminine' },
+  { value: 'sillage', label: 'Sillage', description: 'French · masculine' },
+  { value: 'nira', label: 'Nira', description: 'Hindi · feminine' },
+  { value: 'harema', label: 'Harema', description: 'Japanese · feminine' },
+  { value: 'shida', label: 'Shida', description: 'Japanese · masculine' },
+  { value: 'noeul', label: 'Noeul', description: 'Korean · feminine' },
+  { value: 'sandeul', label: 'Sandeul', description: 'Korean · masculine' },
+  { value: 'bailin', label: 'Bailin', description: 'Mandarin Chinese · feminine' },
+  { value: 'tanyang', label: 'Tanyang', description: 'Mandarin Chinese · masculine' },
+  { value: 'yaz', label: 'Yaz', description: 'Turkish · feminine' },
+  { value: 'orkun', label: 'Orkun', description: 'Turkish · masculine' }
+];
+
+const gptLiveVoiceOptionsFor = (model?: string | null) =>
+  supportsGPTLiveVideo(model) ? GPT_LIVE_1_2_VOICE_OPTIONS : GPT_LIVE_VOICE_OPTIONS;
 
 const VOICE_PROVIDERS = [
   {
@@ -1103,7 +1138,7 @@ export function SettingsPanel({
                           : isXAI
                           ? normalizeXAIVoice(config.voice)
                           : isGPTLiveModel(model)
-                          ? (GPT_LIVE_VOICE_OPTIONS.some((option) => option.value === config.voice) ? config.voice : 'quartz')
+                          ? (gptLiveVoiceOptionsFor(model).some((option) => option.value === config.voice) ? config.voice : 'quartz')
                           : (VOICE_OPTIONS.some((option) => option.value === config.voice) ? config.voice : 'alloy')
                       });
                     }}
@@ -1118,7 +1153,8 @@ export function SettingsPanel({
                       </>
                     ) : (
                       <>
-                        <option value={OPENAI_MODELS.live.default}>GPT-Live 1 · full duplex + delegated reasoning</option>
+                        <option value={OPENAI_MODELS.live.default}>GPT-Live 1.2 · full duplex + live video</option>
+                        <option value={OPENAI_MODELS.live.previous}>GPT-Live 1 · full duplex, audio only</option>
                         <option value={OPENAI_MODELS.realtime.default}>GPT Realtime 2.1 · best quality</option>
                         <option value={OPENAI_MODELS.realtime.economy}>GPT Realtime 2.1 mini · lower cost</option>
                       </>
@@ -1130,7 +1166,9 @@ export function SettingsPanel({
                       : isXAI
                       ? 'Use Grok Voice 3.0 to pin this release, or latest to follow xAI’s current model.'
                       : isGPTLive
-                        ? 'GPT-Live handles the conversation while a Responses model handles delegated work.'
+                        ? supportsGPTLiveVideo(config.model)
+                          ? 'GPT-Live 1.2 hears, sees the caller’s camera or shared screen, and speaks; a Responses model handles delegated work. $0.05/min audio, $0.07/min while video is shared.'
+                          : 'GPT-Live handles the conversation while a Responses model handles delegated work.'
                         : 'Realtime 2.1 is the recommended production default.'}
                   </p>
                 </div>
@@ -1194,6 +1232,27 @@ export function SettingsPanel({
                       <option value={OPENAI_MODELS.chat.economy}>GPT 5.6 Luna · lower latency</option>
                     </select>
                     <p className="text-xs text-white/50 mt-1">Backend usage is billed separately from the live voice session.</p>
+                    {supportsGPTLiveVideo(config.model) && (
+                      <div className="mt-3">
+                        <label className="text-sm font-semibold text-white/80">Speech eagerness</label>
+                        <select
+                          value={config.voice_provider_config?.speech_eagerness || 'medium'}
+                          onChange={(e) => onConfigChange({
+                            ...config,
+                            voice_provider_config: {
+                              ...(config.voice_provider_config || {}),
+                              speech_eagerness: e.target.value
+                            }
+                          })}
+                          className="w-full px-3 py-2 border border-white/10 rounded-lg focus:ring-2 focus:ring-cyan-400/60 focus:border-cyan-300 bg-slate-900 text-sm text-white"
+                        >
+                          <option value="low">Low · waits longer before speaking</option>
+                          <option value="medium">Medium · default</option>
+                          <option value="high">High · jumps in quickly</option>
+                        </select>
+                        <p className="text-xs text-white/50 mt-1">How quickly the agent starts talking. Set at call start; changes apply to the next call.</p>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div>
@@ -1480,7 +1539,7 @@ export function SettingsPanel({
                         {isXAI && config.voice && !XAI_VOICES.some((voice) => voice.value === normalizeXAIVoice(config.voice)) && (
                           <option value={config.voice}>Saved voice · {config.voice}</option>
                         )}
-                        {(isPersonaPlex ? PERSONAPLEX_VOICE_OPTIONS : isXAI ? XAI_VOICES : isGPTLive ? GPT_LIVE_VOICE_OPTIONS : VOICE_OPTIONS).map((option) => (
+                        {(isPersonaPlex ? PERSONAPLEX_VOICE_OPTIONS : isXAI ? XAI_VOICES : isGPTLive ? gptLiveVoiceOptionsFor(config.model) : VOICE_OPTIONS).map((option) => (
                           <option key={option.value} value={option.value}>
                             {option.label} — {option.description}
                           </option>

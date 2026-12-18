@@ -11,11 +11,13 @@ import {
   Radio,
   Video,
   VideoOff,
+  MonitorUp,
   Wrench,
   Zap
 } from 'lucide-react';
 import { AgentState } from '../../lib/realtime-client';
-import { isGPTLiveModel, OPENAI_MODELS } from '../../../shared/openai-models';
+import { isGPTLiveModel, normalizeGPTLiveModel, OPENAI_MODELS, supportsGPTLiveVideo } from '../../../shared/openai-models';
+import { sanitizeSpeechEagerness } from '../../../shared/gpt-live';
 import { normalizeXAIVoice, normalizeXAIVoiceModel } from '../../../shared/xai-voice-models';
 import { GEMINI_LIVE_MODELS } from '../../../shared/gemini-live';
 import { elevenLabsRealtimeLabel, effectiveElevenLabsRealtimeModel } from '../../../shared/elevenlabs-realtime-models';
@@ -334,18 +336,23 @@ function runtimeProfile(config: RealtimeConfig): RuntimeProfile {
 
   if (isGPTLiveModel(config.model)) {
     const backendModel = `${providerConfig.backend_model || OPENAI_MODELS.chat.default}`;
+    const liveModel = normalizeGPTLiveModel(config.model);
+    const video = supportsGPTLiveVideo(liveModel);
+    const eagerness = video ? sanitizeSpeechEagerness(providerConfig.speech_eagerness) ?? 'medium' : null;
     return {
       provider: 'OpenAI',
-      architecture: 'GPT-Live · full duplex + delegation',
-      summary: 'GPT-Live manages overlapping speech and delegates deeper reasoning to a separate Responses model.',
+      architecture: video ? 'GPT-Live 1.2 · full duplex video + delegation' : 'GPT-Live · full duplex + delegation',
+      summary: video
+        ? 'GPT-Live 1.2 listens, watches the camera or a shared screen, and speaks at once, delegating deeper reasoning to a separate Responses model.'
+        : 'GPT-Live manages overlapping speech and delegates deeper reasoning to a separate Responses model.',
       transport: 'WebRTC · authenticated server session',
-      audio: 'WebRTC negotiated audio',
-      turnTaking: 'Full duplex · native interruption handling',
+      audio: video ? 'WebRTC negotiated audio · H.264 video' : 'WebRTC negotiated audio',
+      turnTaking: eagerness ? `Full duplex · ${eagerness} speech eagerness` : 'Full duplex · native interruption handling',
       stages: [
         {
           label: 'Live conversation',
-          model: OPENAI_MODELS.live.default,
-          detail: 'Simultaneous listening and speaking',
+          model: liveModel,
+          detail: video ? 'Simultaneous listening, watching and speaking' : 'Simultaneous listening and speaking',
           icon: Mic,
           accent: 'text-cyan-200'
         },
@@ -358,7 +365,7 @@ function runtimeProfile(config: RealtimeConfig): RuntimeProfile {
         },
         {
           label: 'Native speech output',
-          model: OPENAI_MODELS.live.default,
+          model: liveModel,
           detail: `GPT-Live voice · ${config.voice}`,
           icon: AudioWaveform,
           accent: 'text-amber-200'
@@ -428,7 +435,9 @@ export function VoiceInteractionArea({
   onToggle,
   camera = null
 }: VoiceInteractionAreaProps) {
-  const cameraOn = camera ? camera.state.status === 'live' || camera.state.status === 'starting' : false;
+  const videoActive = camera ? camera.state.status === 'live' || camera.state.status === 'starting' : false;
+  const cameraOn = videoActive && (camera?.state.source ?? 'camera') === 'camera';
+  const screenOn = videoActive && camera?.state.source === 'screen';
   const heights = buildWaveHeights(waveformData, volume);
   const isActive = agentState === 'listening' || agentState === 'speaking';
   const profile = runtimeProfile(config);
@@ -631,6 +640,19 @@ export function VoiceInteractionArea({
                 >
                   {cameraOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
                   {cameraOn ? 'Camera on' : 'Camera off'}
+                </button>
+              )}
+              {camera?.toggleScreen && (
+                <button
+                  type="button"
+                  onClick={camera.toggleScreen}
+                  disabled={!isConnected}
+                  className={`h-9 rounded-xl flex items-center justify-center gap-2 px-3 text-xs font-semibold text-white shadow-lg transition hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-40 ${screenOn ? 'bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-300/30' : 'bg-white/10 hover:bg-white/20 border border-white/15'}`}
+                  aria-label={screenOn ? 'Stop sharing screen' : 'Share screen'}
+                  aria-pressed={screenOn}
+                >
+                  <MonitorUp className="w-4 h-4" />
+                  {screenOn ? 'Sharing screen' : 'Share screen'}
                 </button>
               )}
               <InputSparkline levels={voiceMetrics.inputLevels} micLive={isRecording} />

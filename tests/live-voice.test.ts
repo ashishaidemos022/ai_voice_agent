@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import { LiveVoiceCoordinator } from '../src/lib/live-voice-coordinator.ts';
 import { liveVoiceSession } from '../shared/live-voice.ts';
 import { gptLiveSession } from '../shared/gpt-live.ts';
+import { isGPTLiveModel, normalizeOpenAIVoiceModel, supportsGPTLiveVideo } from '../shared/openai-models.ts';
 
 function coordinator() {
   const sent: string[] = [], spoken: string[] = [], queued: string[] = []; let interrupted = 0;
@@ -56,6 +57,7 @@ test('live transport starts with VAD interruption enabled but autonomous answers
 
 test('GPT-Live uses a dedicated conversation model with Responses delegation', () => {
   const session = gptLiveSession({
+    model: 'gpt-live-1',
     instructions: 'Use the workspace policies.',
     conversationInstructions: 'Sound calm and delegate account work.',
     voice: 'meridian',
@@ -79,6 +81,31 @@ test('GPT-Live uses a dedicated conversation model with Responses delegation', (
   assert.equal(session.delegation.responses.tools[0].name, 'lookup_order');
   assert.equal(session.delegation.responses.parallel_tool_calls, true);
   assert.equal(gptLiveSession({ voice: 'alloy' }).audio.output.voice, 'quartz');
+  assert.equal('speech_eagerness' in session, false, 'gpt-live-1 has no speech_eagerness');
+  assert.doesNotMatch(session.instructions, /share their camera/);
+});
+
+test('GPT-Live 1.2 is the default and adds speech eagerness, video guidance and new voices', () => {
+  const session = gptLiveSession({ voice: 'aabha', speechEagerness: 'LOW' });
+  assert.equal(session.model, 'gpt-live-1.2');
+  assert.equal(session.speech_eagerness, 'low');
+  assert.equal(session.audio.output.voice, 'aabha');
+  assert.match(session.instructions, /share their camera or their screen/);
+  assert.equal('speech_eagerness' in gptLiveSession({ model: 'gpt-live-1.2', speechEagerness: 'turbo' }), false);
+  assert.equal(gptLiveSession({ model: 'gpt-live-1', voice: 'aabha', speechEagerness: 'high' }).audio.output.voice, 'quartz');
+  assert.equal('speech_eagerness' in gptLiveSession({ model: 'gpt-live-1', speechEagerness: 'high' }), false);
+});
+
+test('stored GPT-Live versions are kept; only 1.2 negotiates video', () => {
+  assert.equal(isGPTLiveModel('gpt-live-1'), true);
+  assert.equal(isGPTLiveModel('GPT-Live-1.2'), true);
+  assert.equal(isGPTLiveModel('gpt-live-1.1'), false);
+  assert.equal(normalizeOpenAIVoiceModel('gpt-live-1'), 'gpt-live-1');
+  assert.equal(normalizeOpenAIVoiceModel('gpt-live-1.2'), 'gpt-live-1.2');
+  assert.equal(normalizeOpenAIVoiceModel('gpt-realtime'), 'gpt-realtime-2.1');
+  assert.equal(supportsGPTLiveVideo('gpt-live-1.2'), true);
+  assert.equal(supportsGPTLiveVideo('gpt-live-1'), false);
+  assert.equal(supportsGPTLiveVideo('gpt-realtime-2.1'), false);
 });
 
 test('GPT-Live RAG and trained-checkpoint tools survive MCP registry refreshes', async () => {

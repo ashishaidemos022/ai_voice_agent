@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Eye, Loader2, Sparkles, SwitchCamera, Video, VideoOff } from 'lucide-react';
+import { Eye, Loader2, MonitorUp, MonitorX, Sparkles, SwitchCamera, Video, VideoOff } from 'lucide-react';
 import type { AgentState } from '../../lib/realtime-client';
 import type { GeminiCameraControls } from '../../hooks/useGeminiCamera';
 
@@ -19,11 +19,11 @@ const ringByState: Partial<Record<AgentState, string>> = {
   listening: 'ring-emerald-300/50'
 };
 
-const stateChip: Partial<Record<AgentState, { label: string; tone: string }>> = {
-  speaking: { label: 'Gemini is speaking', tone: 'bg-cyan-400/15 text-cyan-100 border-cyan-300/30' },
-  thinking: { label: 'Gemini is thinking', tone: 'bg-violet-400/15 text-violet-100 border-violet-300/30' },
+const stateChip = (name: string): Partial<Record<AgentState, { label: string; tone: string }>> => ({
+  speaking: { label: `${name} is speaking`, tone: 'bg-cyan-400/15 text-cyan-100 border-cyan-300/30' },
+  thinking: { label: `${name} is thinking`, tone: 'bg-violet-400/15 text-violet-100 border-violet-300/30' },
   listening: { label: 'Listening', tone: 'bg-emerald-400/15 text-emerald-100 border-emerald-300/30' }
-};
+});
 
 /** Keeps the last ~2 lines of a running caption so it never covers the picture. */
 function tailCaption(text: string, max = 160): string {
@@ -35,7 +35,9 @@ function tailCaption(text: string, max = 160): string {
 }
 
 export function GeminiCameraStage({ camera, agentState, caption, fill = false }: GeminiCameraStageProps) {
-  const { state, toggle, flip } = camera;
+  const { state, toggle, flip, toggleScreen } = camera;
+  const name = state.provider === 'gpt-live' ? 'GPT-Live' : 'Gemini';
+  const sharingScreen = state.source === 'screen';
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -47,14 +49,14 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
 
   const live = state.status === 'live' && Boolean(state.stream);
   // A selfie view is mirrored, except for document agents, where the card text must read correctly.
-  const mirrored = state.facingMode === 'user' && !state.documentMode;
-  const chip = stateChip[agentState];
+  const mirrored = !sharingScreen && state.facingMode === 'user' && !state.documentMode;
+  const chip = stateChip(name)[agentState];
   const captionText = caption ? tailCaption(caption) : '';
 
   return (
     <div
       className={`relative overflow-hidden rounded-2xl border border-white/10 bg-black ring-2 ring-transparent transition-all duration-300 ${fill ? 'h-full' : ''} ${live ? ringByState[agentState] ?? '' : ''}`}
-      aria-label="Camera view shared with Gemini"
+      aria-label={`${sharingScreen ? 'Screen' : 'Camera view'} shared with ${name}`}
     >
       <div className={`relative w-full ${fill ? 'h-full' : 'aspect-video max-h-[420px]'}`}>
         <video
@@ -62,7 +64,7 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
           muted
           playsInline
           autoPlay
-          className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${live ? 'opacity-100' : 'opacity-0'} ${mirrored ? '-scale-x-100' : ''}`}
+          className={`absolute inset-0 h-full w-full ${sharingScreen ? 'object-contain' : 'object-cover'} transition-opacity duration-300 ${live ? 'opacity-100' : 'opacity-0'} ${mirrored ? '-scale-x-100' : ''}`}
         />
 
         {!live && (
@@ -70,7 +72,7 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
             {state.status === 'starting' ? (
               <>
                 <Loader2 className="h-7 w-7 animate-spin text-cyan-200" />
-                <p className="text-sm text-white/70">Opening camera…</p>
+                <p className="text-sm text-white/70">{sharingScreen ? 'Choose a screen or window…' : 'Opening camera…'}</p>
               </>
             ) : (
               <>
@@ -85,8 +87,10 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
                     {state.status === 'error'
                       ? state.error
                       : state.proactive
-                        ? 'Gemini can only hear you. Turn the camera on and it can see, and comment on, what is in view.'
-                        : 'Gemini can only hear you. Turn the camera on to show it something.'}
+                        ? `${name} can only hear you. Turn the camera on and it can see, and comment on, what is in view.`
+                        : toggleScreen
+                          ? `${name} can only hear you. Turn the camera on or share your screen to show it something.`
+                          : `${name} can only hear you. Turn the camera on to show it something.`}
                   </p>
                 </div>
                 <button
@@ -97,6 +101,16 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
                   <Video className="h-4 w-4" />
                   {state.status === 'error' ? 'Try again' : 'Turn on camera'}
                 </button>
+                {toggleScreen && (
+                  <button
+                    type="button"
+                    onClick={toggleScreen}
+                    className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
+                  >
+                    <MonitorUp className="h-4 w-4" />
+                    Share screen
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -108,7 +122,7 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
             <div className="absolute left-3 top-3 flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/50 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
                 <span className="relative flex h-2 w-2">
-                  {/* Re-keyed on every frame so the dot pulses each time Gemini receives one. */}
+                  {/* Re-keyed on every frame so the dot pulses each time Gemini receives one (GPT-Live streams a WebRTC track, so its dot stays still). */}
                   <motion.span
                     key={state.framesSent}
                     initial={{ scale: 1, opacity: 0.9 }}
@@ -119,11 +133,17 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
                 </span>
                 <Eye className="h-3.5 w-3.5" />
-                Gemini sees this
+                {name} sees this
               </span>
-              <span className="rounded-full border border-white/10 bg-black/40 px-2 py-1 text-[10px] tabular-nums text-white/70 backdrop-blur">
-                1 fps · {state.framesSent.toLocaleString()} {state.framesSent === 1 ? 'frame' : 'frames'}
-              </span>
+              {state.provider === 'gpt-live' ? (
+                <span className="rounded-full border border-white/10 bg-black/40 px-2 py-1 text-[10px] text-white/70 backdrop-blur">
+                  {sharingScreen ? 'Screen share' : 'Camera'} · WebRTC video
+                </span>
+              ) : (
+                <span className="rounded-full border border-white/10 bg-black/40 px-2 py-1 text-[10px] tabular-nums text-white/70 backdrop-blur">
+                  1 fps · {state.framesSent.toLocaleString()} {state.framesSent === 1 ? 'frame' : 'frames'}
+                </span>
+              )}
               {state.proactive && (
                 <span
                   className="inline-flex items-center gap-1 rounded-full border border-amber-300/30 bg-amber-400/15 px-2 py-1 text-[10px] font-medium text-amber-100 backdrop-blur"
@@ -163,7 +183,7 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
 
         {(live || state.status === 'starting') && (
           <div className="absolute bottom-3 right-3 flex items-center gap-2">
-            {state.canSwitch && (
+            {state.canSwitch && !sharingScreen && (
               <button
                 type="button"
                 onClick={flip}
@@ -174,14 +194,36 @@ export function GeminiCameraStage({ camera, agentState, caption, fill = false }:
                 <SwitchCamera className="h-4 w-4" />
               </button>
             )}
+            {toggleScreen && !sharingScreen && (
+              <button
+                type="button"
+                onClick={toggleScreen}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white backdrop-blur transition hover:bg-black/70"
+                aria-label="Share screen instead"
+                title="Share screen instead"
+              >
+                <MonitorUp className="h-4 w-4" />
+              </button>
+            )}
+            {toggleScreen && sharingScreen && (
+              <button
+                type="button"
+                onClick={toggle}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white backdrop-blur transition hover:bg-black/70"
+                aria-label="Use camera instead"
+                title="Use camera instead"
+              >
+                <Video className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={toggle}
+              onClick={sharingScreen && toggleScreen ? toggleScreen : toggle}
               className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-black/50 px-3 text-xs font-semibold text-white backdrop-blur transition hover:bg-rose-500/80"
-              aria-label="Turn camera off"
+              aria-label={sharingScreen ? 'Stop sharing screen' : 'Turn camera off'}
             >
-              <VideoOff className="h-4 w-4" />
-              Stop camera
+              {sharingScreen ? <MonitorX className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+              {sharingScreen ? 'Stop sharing' : 'Stop camera'}
             </button>
           </div>
         )}

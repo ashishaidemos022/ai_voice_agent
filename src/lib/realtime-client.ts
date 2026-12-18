@@ -1,6 +1,8 @@
 import { liveVoiceSession, LIVE_VOICE_INSTRUCTIONS } from '../../shared/live-voice';
 import { RealtimeConfig } from '../types/voice-agent';
-import { isGPTLiveModel, OPENAI_MODELS } from '../../shared/openai-models';
+import { isGPTLiveModel, OPENAI_MODELS, supportsGPTLiveVideo } from '../../shared/openai-models';
+import { GPTLiveVideoController } from './gpt-live-video';
+import type { GeminiCameraState } from './voice-adapters/gemini-live-adapter';
 import {
   getXAIVoiceLanguageLabel,
   normalizeXAIVoiceLanguage,
@@ -136,6 +138,8 @@ export class RealtimeAPIClient {
   }>();
   private liveDelegationResponseIds = new Map<string, string>();
   private liveCallResponseIds = new Map<string, string>();
+  /** GPT-Live 1.2 camera / screen share; null for every other model. */
+  private liveVideo: GPTLiveVideoController | null = null;
 
   constructor(config: RealtimeConfig, options?: RealtimeClientOptions) {
     this.config = config;
@@ -324,6 +328,14 @@ export class RealtimeAPIClient {
         if (this.routedVoice) this.emit({ type: 'error', error: 'Browser blocked audio playback. Reconnect the microphone to allow live audio.' });
       });
     };
+
+    if (this.provider === 'openai' && supportsGPTLiveVideo(this.config.model)) {
+      this.liveVideo?.detach();
+      this.liveVideo = new GPTLiveVideoController((text) => {
+        if (this.isConnected()) this.sendSystemMessage(text);
+      });
+      this.liveVideo.attach(pc);
+    }
 
     const channel = pc.createDataChannel('oai-events');
     this.dataChannel = channel;
@@ -1456,6 +1468,8 @@ export class RealtimeAPIClient {
     this.stopSyntheticPump?.();
     this.stopSyntheticPump = null;
     this.syntheticTrack = null;
+    this.liveVideo?.detach();
+    this.liveVideo = null;
     this.dataChannel?.close();
     this.dataChannel = null;
     this.peerConnection?.close();
@@ -1488,6 +1502,38 @@ export class RealtimeAPIClient {
     this.analyser = null;
     this.eventHandlers.clear();
     this.agentState = 'idle';
+  }
+
+  /** True when this call can share camera or screen with the model (GPT-Live 1.2). */
+  supportsVideo(): boolean {
+    return Boolean(this.liveVideo) && this.usesGPTLive;
+  }
+
+  getCameraState(): GeminiCameraState {
+    return this.liveVideo?.getState() ?? {
+      status: 'off', stream: null, facingMode: 'user', framesSent: 0, lastFrameAt: null, error: null,
+      proactive: false, canSwitch: false, documentMode: false, provider: 'gpt-live', source: 'camera', canScreenShare: false
+    };
+  }
+
+  subscribeCamera(listener: (state: GeminiCameraState) => void): () => void {
+    if (!this.liveVideo) {
+      listener(this.getCameraState());
+      return () => undefined;
+    }
+    return this.liveVideo.subscribe(listener);
+  }
+
+  async setCameraEnabled(enabled: boolean): Promise<void> {
+    await this.liveVideo?.setCameraEnabled(enabled);
+  }
+
+  async setScreenShareEnabled(enabled: boolean): Promise<void> {
+    await this.liveVideo?.setScreenShareEnabled(enabled);
+  }
+
+  async switchCamera(): Promise<void> {
+    await this.liveVideo?.switchCamera();
   }
 
   isConnected(): boolean {

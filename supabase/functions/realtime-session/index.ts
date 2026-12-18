@@ -406,6 +406,8 @@ Deno.serve(async (req: Request) => {
         : null
     ].filter(Boolean).join('\n\n').trim();
     const session = usesGPTLive ? gptLiveSession({
+      model: agent.model,
+      speechEagerness: agent.voice_provider_config?.speech_eagerness,
       instructions: liveBackendInstructions,
       conversationInstructions: agent.voice_persona_prompt,
       voice: agent.voice,

@@ -1,6 +1,8 @@
 export const OPENAI_MODELS = {
   live: {
-    default: 'gpt-live-1'
+    /** GPT-Live 1.2 (Dec 18, 2026): adds live video (camera / screen share) and speech_eagerness. */
+    default: 'gpt-live-1.2',
+    previous: 'gpt-live-1'
   },
   realtime: {
     default: 'gpt-realtime-2.1',
@@ -101,8 +103,13 @@ export const OPENAI_PRICING_EFFECTIVE_DATE = '2026-08-17';
 
 /** Duration-billed voice models, USD per minute of session audio (billed per second). */
 export const OPENAI_VOICE_DURATION_PRICING: Partial<Record<OpenAIModelId, { perMinute: number; effectiveDate: string }>> = {
-  'gpt-live-1': { perMinute: 0.05, effectiveDate: '2026-09-10' }
+  'gpt-live-1': { perMinute: 0.05, effectiveDate: '2026-09-10' },
+  // $0.07/min while video is shared; receipts bill audio minutes only (video time is not tracked yet).
+  'gpt-live-1.2': { perMinute: 0.05, effectiveDate: '2026-12-18' }
 };
+
+/** GPT-Live 1.2 per-minute rate while the caller shares camera or screen. */
+export const GPT_LIVE_VIDEO_PER_MINUTE = 0.07;
 
 export function getOpenAIModelPricing(model?: string | null): ModelPricing | undefined {
   const candidate = model?.trim();
@@ -128,12 +135,25 @@ export function isRealtimeModel(model: string | null | undefined): boolean {
   return Boolean(model?.trim().toLowerCase().includes('realtime'));
 }
 
+const GPT_LIVE_MODEL_IDS: readonly string[] = Object.values(OPENAI_MODELS.live);
+
 export function isGPTLiveModel(model: string | null | undefined): boolean {
-  return model?.trim().toLowerCase() === OPENAI_MODELS.live.default;
+  return GPT_LIVE_MODEL_IDS.includes(model?.trim().toLowerCase() ?? '');
+}
+
+/** GPT-Live models that accept a WebRTC video track (camera or screen share). */
+export function supportsGPTLiveVideo(model: string | null | undefined): boolean {
+  return model?.trim().toLowerCase() === 'gpt-live-1.2';
+}
+
+/** Keeps the stored GPT-Live version (1 or 1.2); anything else is a Realtime model. */
+export function normalizeGPTLiveModel(model?: string | null): string {
+  const candidate = model?.trim().toLowerCase();
+  return candidate && GPT_LIVE_MODEL_IDS.includes(candidate) ? candidate : OPENAI_MODELS.live.default;
 }
 
 export function normalizeOpenAIVoiceModel(model?: string | null): string {
-  return isGPTLiveModel(model) ? OPENAI_MODELS.live.default : normalizeRealtimeModel(model);
+  return isGPTLiveModel(model) ? normalizeGPTLiveModel(model) : normalizeRealtimeModel(model);
 }
 
 export function normalizeRealtimeModel(model?: string | null): string {
