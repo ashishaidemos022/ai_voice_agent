@@ -35,11 +35,14 @@ Print `public/demos/harbor-mobile-bill.html`, or open `/demos/harbor-mobile-bill
 | `issue_bill_credit` | `bill_demo_issue_credit` | **The database decides** whether a line qualifies and sets the amount. A duplicate must repeat an earlier line for the same device in the same period. A late fee qualifies only if the payment was initiated by the due date in Pacific time. One credit per line; repeat requests return `already_credited`. |
 | `schedule_plan_change` | `bill_demo_schedule_plan_change` | Records the plan change, and AutoPay if chosen, for the next cycle. |
 
-Credits and plan changes are stored per user. To run the demo again, reset it from the SQL editor while signed in as that user, or from the app's Supabase client:
+Credits and plan changes are stored per user. Before each run, clear them, or the agent answers "already credited". In the Supabase SQL editor, which has no signed-in user, run:
 
 ```sql
-select public.bill_demo_reset();
+delete from public.va_bill_demo_credits;
+delete from public.va_bill_demo_plan_changes;
 ```
+
+This clears it for every user. From a signed-in app session, `supabase.rpc('bill_demo_reset')` clears only your own.
 
 ## How video reaches the models
 
@@ -50,7 +53,7 @@ select public.bill_demo_reset();
 ## Demo script (about 90 seconds)
 
 1. Start a call with the agent and turn the camera on. Say: *"Hi, my phone bill jumped this month."* Video alone doesn't prompt a reply; the caller has to speak.
-2. Hold the top half of the bill close and flat when asked. The agent reads back **HM-48217** and **$154.69** and asks for the ZIP. Say *"94107."*
+2. Hold the top half of the bill close and flat when asked, and **keep it in view while you say the ZIP**, because the frames Astra sees are sampled when GPT-Live hands off. The agent reads back **HM-48217** and **$154.69** and asks for the ZIP. Say *"94107."*
 3. Wait through "one moment" while Astra reviews the bill. The agent explains the changes, biggest first, and calls out the duplicate router charge and the late fee.
 4. It credits both, and the tool feed shows `issue_bill_credit` twice. The new balance is **$131.70**.
 5. Point at line 6 and ask *"What's this one?"* The agent says it is the Mexico day pass from Nov 28.
