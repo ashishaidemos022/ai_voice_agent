@@ -7,6 +7,7 @@ import {
   HEALTHCARE_TOOL_NAME,
   HEALTHCARE_TOOL_PARAMETERS
 } from '../../../shared/healthcare-demo.ts';
+import { BILL_DEMO_TOOLS, isBillDemoTool } from '../../../shared/bill-demo.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -129,6 +130,19 @@ async function loadLiveFunctionTools(configId: string, userId: string): Promise<
     if (selection.tool_source === 'client' && selection.tool_name === 'web_search') {
       if (!seen.has('web_search')) tools.push(webSearchTool());
       seen.add('web_search');
+      continue;
+    }
+    if (selection.tool_source === 'client' && isBillDemoTool(selection.tool_name)) {
+      const definition = BILL_DEMO_TOOLS.find((tool) => tool.name === selection.tool_name)!;
+      if (!seen.has(definition.name)) {
+        tools.push({
+          type: 'function',
+          name: definition.name,
+          description: definition.description,
+          parameters: definition.parameters as unknown as Record<string, unknown>
+        });
+      }
+      seen.add(definition.name);
       continue;
     }
     if (selection.tool_source === 'client' && selection.tool_name === HEALTHCARE_TOOL_NAME) {

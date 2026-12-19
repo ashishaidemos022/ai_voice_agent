@@ -22,16 +22,18 @@ import {
   ID_VERIFICATION_TOOL_PARAMETERS,
   redactIdVerificationParams
 } from '../../shared/id-verification';
+import { BILL_DEMO_RPC, BILL_DEMO_TOOLS, BILL_DEMO_WORKFLOW, isBillDemoTool, redactBillDemoParams } from '../../shared/bill-demo';
 
 /** Tools whose arguments carry credentials or personal data. */
 export function isSensitiveTool(name: string): boolean {
-  return name === IRS_TOOL_NAME || name === ID_VERIFICATION_TOOL_NAME;
+  return name === IRS_TOOL_NAME || name === ID_VERIFICATION_TOOL_NAME || isBillDemoTool(name);
 }
 
 /** Arguments safe to log, store in va_tool_executions, or show in the on-screen tool feed. */
 export function redactSensitiveToolParams<T>(name: string, params: T): T | Record<string, unknown> {
   if (name === IRS_TOOL_NAME) return redactIrsCredentials(params);
   if (name === ID_VERIFICATION_TOOL_NAME) return redactIdVerificationParams(params);
+  if (isBillDemoTool(name)) return redactBillDemoParams(params);
   return params;
 }
 
@@ -275,6 +277,29 @@ function idVerificationTools(selection: ToolSelectionState | null, configId: str
       return data;
     }
   }];
+}
+
+/** Harbor Mobile bill demo: each tool is one database function that verifies and decides. */
+function billDemoTools(selection: ToolSelectionState | null, configId: string): Tool[] {
+  const selected = new Set(selection?.clientToolNames || []);
+  return BILL_DEMO_TOOLS.filter((definition) => selected.has(definition.name)).map((definition) => ({
+    name: definition.name,
+    description: definition.description,
+    parameters: definition.parameters as unknown as JSONSchema,
+    executionType: 'client' as const,
+    source: 'client' as const,
+    metadata: { workflow: BILL_DEMO_WORKFLOW, rpc: BILL_DEMO_RPC[definition.name] },
+    execute: async (params: Record<string, unknown>) => {
+      const args: Record<string, unknown> = { config_id: configId };
+      for (const key of Object.keys(definition.parameters.properties)) {
+        if (params?.[key] !== undefined && params?.[key] !== null && params?.[key] !== '') args[key] = params[key];
+      }
+      if (typeof args.total_read === 'string') args.total_read = Number(String(args.total_read).replace(/[^0-9.]/g, '')) || null;
+      const { data, error } = await supabase.rpc(BILL_DEMO_RPC[definition.name], args);
+      if (error) throw new Error(error.message || 'Billing lookup failed');
+      return data;
+    }
+  }));
 }
 
 function irsResolutionTools(selection: ToolSelectionState | null, configId: string): Tool[] {
@@ -574,6 +599,7 @@ export async function loadMCPTools(configId?: string, userId?: string): Promise<
       registeredTools = [...registeredTools, ...healthcarePatientAccessTools(selectionState)];
       registeredTools = [...registeredTools, ...irsResolutionTools(selectionState, configId)];
       registeredTools = [...registeredTools, ...idVerificationTools(selectionState, configId)];
+      registeredTools = [...registeredTools, ...billDemoTools(selectionState, configId)];
     } else {
       selectedWebhookToolNames = null;
     }

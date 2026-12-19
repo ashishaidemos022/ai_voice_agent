@@ -23,7 +23,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "typecheck:routing-eval": "tsc -p tsconfig.routing-eval.json",
-    "test:voice": "node --experimental-strip-types --test tests/routed-voice.test.ts tests/routed-voice-controls.test.js tests/live-voice.test.ts tests/gpt-live-video.test.ts tests/live-voice-controls.test.js tests/voice-provider-routing.test.ts tests/model-policy-routing.test.ts tests/voice-receipts.test.ts tests/microphone-unmute.test.ts",
+    "test:voice": "node --experimental-strip-types --test tests/routed-voice.test.ts tests/routed-voice-controls.test.js tests/live-voice.test.ts tests/gpt-live-video.test.ts tests/bill-demo.test.ts tests/live-voice-controls.test.js tests/voice-provider-routing.test.ts tests/model-policy-routing.test.ts tests/voice-receipts.test.ts tests/microphone-unmute.test.ts",
     "test:healthcare-demo": "node --experimental-strip-types --test tests/healthcare-demo.test.ts",
     "test:voice-eval": "node --experimental-strip-types --test \"tests/voice-eval-*.test.ts\"",
     "smoke:gpt-live": "node scripts/gpt-live-smoke.mjs",

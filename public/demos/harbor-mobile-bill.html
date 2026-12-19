@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor Mobile – Statement S-2026-12 (demo)</title>
+<style>
+  /* Printed on Letter paper and held up to a laptop camera: large type, high contrast, few lines. */
+  @page { size: Letter; margin: 0.45in; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e8edf2; font-family: "Helvetica Neue", Arial, sans-serif; color: #0d1b2a; }
+  .sheet { width: 8.5in; min-height: 11in; margin: 24px auto; background: #fff; padding: 0.5in 0.55in; box-shadow: 0 10px 40px rgba(13, 27, 42, 0.18); }
+  header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 4px solid #0a7c86; padding-bottom: 14px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo { width: 46px; height: 46px; border-radius: 12px; background: #0a7c86; display: grid; place-items: center; }
+  .brand h1 { margin: 0; font-size: 30px; letter-spacing: -0.5px; }
+  .brand p { margin: 2px 0 0; font-size: 14px; color: #4a5a6a; }
+  .ids { text-align: right; font-size: 15px; line-height: 1.5; }
+  .ids .acct { font-size: 26px; font-weight: 800; letter-spacing: 1px; }
+  .due { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; margin: 22px 0; }
+  .due-box { background: #0d1b2a; color: #fff; border-radius: 14px; padding: 18px 22px; }
+  .due-box .label { font-size: 16px; text-transform: uppercase; letter-spacing: 2px; opacity: 0.8; }
+  .due-box .amount { font-size: 58px; font-weight: 800; line-height: 1.1; margin: 4px 0; }
+  .due-box .by { font-size: 18px; }
+  .summary { border: 2px solid #d4dde6; border-radius: 14px; padding: 14px 18px; font-size: 18px; }
+  .summary div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
+  .summary span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .summary .total { border-top: 2px solid #0d1b2a; margin-top: 6px; padding-top: 8px; font-weight: 800; }
+  h2 { font-size: 22px; margin: 26px 0 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 19px; }
+  td { padding: 9px 6px; border-bottom: 1px solid #e1e7ee; }
+  td.num { width: 42px; color: #6b7a89; font-size: 15px; }
+  td.amt { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  td .sub { display: block; font-size: 14px; color: #5b6b7b; }
+  tr.total td { border-top: 3px solid #0d1b2a; border-bottom: none; font-weight: 800; font-size: 21px; }
+  .payments { font-size: 17px; background: #f3f7fa; border-radius: 10px; padding: 10px 14px; }
+  footer { margin-top: 28px; font-size: 12px; color: #7a8896; display: flex; justify-content: space-between; }
+  .print { position: fixed; top: 16px; right: 16px; background: #0a7c86; color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font-size: 14px; font-weight: 700; cursor: pointer; }
+  @media print { body { background: #fff; } .sheet { margin: 0; box-shadow: none; padding: 0; } .print { display: none; } }
+</style>
+</head>
+<body>
+<button class="print" onclick="window.print()">Print bill</button>
+<main class="sheet">
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 16c3-4 6-4 9 0s6 4 9 0"/><path d="M12 3v9"/><path d="M8 7l4-4 4 4"/></svg>
+      </div>
+      <div>
+        <h1>Harbor Mobile</h1>
+        <p>Monthly statement</p>
+      </div>
+    </div>
+    <div class="ids">
+      <div>Account number</div>
+      <div class="acct">HM-48217</div>
+      <div>Statement S-2026-12 · Issued Dec 12, 2026</div>
+      <div>Jordan Ellis</div>
+    </div>
+  </header>
+
+  <section class="due">
+    <div class="due-box">
+      <div class="label">Total amount due</div>
+      <div class="amount">$154.69</div>
+      <div class="by">Due by Jan 2, 2027</div>
+    </div>
+    <div class="summary">
+      <div><span>Previous balance</span><span>$100.00</span></div>
+      <div><span>Payment – thank you</span><span>–$100.00</span></div>
+      <div><span>New charges</span><span>$154.69</span></div>
+      <div class="total"><span>Total due</span><span>$154.69</span></div>
+    </div>
+  </section>
+
+  <h2>New charges · Nov 12 – Dec 11, 2026</h2>
+  <table>
+    <tr><td class="num">1</td><td>Unlimited Plus plan<span class="sub">Nov 12 – Dec 11</span></td><td class="amt">$95.00</td></tr>
+    <tr><td class="num">2</td><td>Loyalty discount<span class="sub">Ended Nov 30 · prorated</span></td><td class="amt">–$9.50</td></tr>
+    <tr><td class="num">3</td><td>Home Internet router rental<span class="sub">Device RT-5521</span></td><td class="amt">$12.99</td></tr>
+    <tr><td class="num">4</td><td>Home Internet router rental<span class="sub">Device RT-5521</span></td><td class="amt">$12.99</td></tr>
+    <tr><td class="num">5</td><td>Late payment fee</td><td class="amt">$10.00</td></tr>
+    <tr><td class="num">6</td><td>International Day Pass – Mexico<span class="sub">Nov 28</span></td><td class="amt">$12.00</td></tr>
+    <tr><td class="num">7</td><td>International Day Pass – Mexico<span class="sub">Nov 29</span></td><td class="amt">$12.00</td></tr>
+    <tr><td class="num">8</td><td>Taxes, fees &amp; surcharges</td><td class="amt">$9.21</td></tr>
+    <tr class="total"><td></td><td>Total new charges</td><td class="amt">$154.69</td></tr>
+  </table>
+
+  <h2>Payments</h2>
+  <div class="payments">Dec 3, 2026 · Card ending 4410 · $100.00 · applied to statement S-2026-11 (due Dec 2)</div>
+
+  <footer>
+    <span>Questions? Video chat with us at harbor.example/help</span>
+    <span>Fictional company and synthetic data for a product demo.</span>
+  </footer>
+</main>
+</body>
+</html>
