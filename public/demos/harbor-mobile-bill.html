@@ -5,95 +5,250 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Harbor Mobile – Statement S-2026-12 (demo)</title>
 <style>
-  /* Printed on Letter paper and held up to a laptop camera: large type, high contrast, few lines. */
-  @page { size: Letter; margin: 0.45in; }
+  /* Two Letter pages, held up to a laptop camera. Dense on purpose (it's the "confusing bill"),
+     but the numbers that matter stay large enough to read on camera. */
+  @page { size: Letter; margin: 0.4in; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: #e8edf2; font-family: "Helvetica Neue", Arial, sans-serif; color: #0d1b2a; }
-  .sheet { width: 8.5in; min-height: 11in; margin: 24px auto; background: #fff; padding: 0.5in 0.55in; box-shadow: 0 10px 40px rgba(13, 27, 42, 0.18); }
-  header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 4px solid #0a7c86; padding-bottom: 14px; }
+  body { margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; background: #e8edf2; font-family: "Helvetica Neue", Arial, sans-serif; color: #0d1b2a; }
+  .sheet { width: 8.5in; min-height: 11in; margin: 24px auto; background: #fff; padding: 0.45in 0.5in; box-shadow: 0 10px 40px rgba(13, 27, 42, 0.18); position: relative; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 4px solid #0a7c86; padding-bottom: 12px; }
   .brand { display: flex; align-items: center; gap: 12px; }
-  .logo { width: 46px; height: 46px; border-radius: 12px; background: #0a7c86; display: grid; place-items: center; }
-  .brand h1 { margin: 0; font-size: 30px; letter-spacing: -0.5px; }
-  .brand p { margin: 2px 0 0; font-size: 14px; color: #4a5a6a; }
-  .ids { text-align: right; font-size: 15px; line-height: 1.5; }
-  .ids .acct { font-size: 26px; font-weight: 800; letter-spacing: 1px; }
-  .due { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; margin: 22px 0; }
-  .due-box { background: #0d1b2a; color: #fff; border-radius: 14px; padding: 18px 22px; }
-  .due-box .label { font-size: 16px; text-transform: uppercase; letter-spacing: 2px; opacity: 0.8; }
-  .due-box .amount { font-size: 58px; font-weight: 800; line-height: 1.1; margin: 4px 0; }
-  .due-box .by { font-size: 18px; }
-  .summary { border: 2px solid #d4dde6; border-radius: 14px; padding: 14px 18px; font-size: 18px; }
-  .summary div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
-  .summary span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .summary .total { border-top: 2px solid #0d1b2a; margin-top: 6px; padding-top: 8px; font-weight: 800; }
-  h2 { font-size: 22px; margin: 26px 0 8px; }
-  table { width: 100%; border-collapse: collapse; font-size: 19px; }
-  td { padding: 9px 6px; border-bottom: 1px solid #e1e7ee; }
-  td.num { width: 42px; color: #6b7a89; font-size: 15px; }
-  td.amt { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
-  td .sub { display: block; font-size: 14px; color: #5b6b7b; }
-  tr.total td { border-top: 3px solid #0d1b2a; border-bottom: none; font-weight: 800; font-size: 21px; }
-  .payments { font-size: 17px; background: #f3f7fa; border-radius: 10px; padding: 10px 14px; }
-  footer { margin-top: 28px; font-size: 12px; color: #7a8896; display: flex; justify-content: space-between; }
-  .print { position: fixed; top: 16px; right: 16px; background: #0a7c86; color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font-size: 14px; font-weight: 700; cursor: pointer; }
-  @media print { body { background: #fff; } .sheet { margin: 0; box-shadow: none; padding: 0; } .print { display: none; } }
+  .logo { width: 44px; height: 44px; border-radius: 12px; background: #0a7c86; display: grid; place-items: center; }
+  .brand h1 { margin: 0; font-size: 28px; letter-spacing: -0.5px; }
+  .brand p { margin: 2px 0 0; font-size: 13px; color: #4a5a6a; }
+  .ids { text-align: right; font-size: 13px; line-height: 1.45; }
+  .ids .acct { font-size: 24px; font-weight: 800; letter-spacing: 1px; }
+  .page-no { font-size: 11px; color: #6b7a89; }
+  .row { display: grid; grid-template-columns: 1fr 1.25fr; gap: 16px; margin-top: 18px; }
+  .due-box { background: #0d1b2a; color: #fff; border-radius: 14px; padding: 16px 20px; }
+  .due-box .label { font-size: 14px; text-transform: uppercase; letter-spacing: 2px; opacity: 0.8; }
+  .due-box .amount { font-size: 54px; font-weight: 800; line-height: 1.1; margin: 4px 0; }
+  .due-box .by { font-size: 16px; }
+  .due-box .fine { font-size: 10px; opacity: 0.7; margin-top: 10px; line-height: 1.35; }
+  .box { border: 2px solid #d4dde6; border-radius: 14px; padding: 12px 16px; }
+  .box h3 { margin: 0 0 6px; font-size: 14px; text-transform: uppercase; letter-spacing: 1.5px; color: #4a5a6a; }
+  .kv div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 16px; }
+  .kv span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .kv .total { border-top: 2px solid #0d1b2a; margin-top: 4px; padding-top: 7px; font-weight: 800; }
+  .kv .sub { font-size: 14px; color: #34495e; padding-left: 10px; }
+  .msgs { margin-top: 16px; background: #f3f7fa; border-radius: 12px; padding: 10px 14px; font-size: 11.5px; line-height: 1.45; color: #34495e; }
+  .msgs b { color: #0d1b2a; }
+  .glance { margin-top: 16px; }
+  .kv .glance { display: block; padding: 0; }
+  .kv .bar { display: flex; justify-content: flex-start; gap: 0; padding: 0; }
+  .kv .legend { display: flex; justify-content: flex-start; gap: 4px 14px; padding: 0; font-size: 11px; }
+  .bar { display: flex; height: 18px; border-radius: 6px; overflow: hidden; margin: 6px 0 4px; }
+  .bar i { display: block; height: 100%; flex: 0 0 auto; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: #4a5a6a; }
+  .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
+  .stub { position: absolute; left: 0.5in; right: 0.5in; bottom: 0.4in; border-top: 2px dashed #9aa8b6; padding-top: 10px; display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 12px; font-size: 12px; }
+  .stub .big { font-size: 18px; font-weight: 800; }
+  .stub .scissor { position: absolute; top: -11px; left: -4px; background: #fff; font-size: 14px; color: #9aa8b6; }
+  .ocr { grid-column: 1 / -1; font-family: "Courier New", monospace; font-size: 12px; letter-spacing: 2px; color: #34495e; }
+  h2 { font-size: 17px; margin: 14px 0 4px; }
+  table { width: 100%; border-collapse: collapse; }
+  .detail td, .detail th { padding: 3px 6px; border-bottom: 1px solid #e6ebf0; font-size: 13.5px; vertical-align: top; }
+  .detail th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #6b7a89; border-bottom: 2px solid #0d1b2a; }
+  .detail .ln { width: 34px; font-weight: 800; color: #0a7c86; }
+  .detail .ref { width: 150px; font-size: 11.5px; color: #5b6b7b; }
+  .detail .amt { width: 90px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .detail tr.sec td { background: #eef3f7; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.8px; border-bottom: none; padding-top: 5px; }
+  .detail tr.subtotal td { font-size: 12.5px; color: #34495e; font-style: italic; border-bottom: 1px solid #c9d3dc; }
+  .detail tr.grand td { border-top: 3px solid #0d1b2a; border-bottom: none; font-weight: 800; font-size: 16px; }
+  sup { font-size: 9px; color: #0a7c86; font-weight: 800; }
+  .twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+  .mini td, .mini th { font-size: 11.5px; padding: 3px 4px; border-bottom: 1px solid #e6ebf0; text-align: left; }
+  .mini th { color: #6b7a89; text-transform: uppercase; font-size: 10px; letter-spacing: 0.8px; }
+  .mini td.r, .mini th.r { text-align: right; }
+  .notes { margin-top: 10px; font-size: 9.5px; line-height: 1.4; color: #5b6b7b; columns: 2; column-gap: 18px; }
+  .notes p { margin: 0 0 4px; break-inside: avoid; }
+  footer { margin-top: 10px; font-size: 10px; color: #7a8896; display: flex; justify-content: space-between; }
+  .print { position: fixed; top: 16px; right: 16px; background: #0a7c86; color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font-size: 14px; font-weight: 700; cursor: pointer; z-index: 5; }
+  @media print {
+    body { background: #fff; }
+    .sheet { margin: 0; box-shadow: none; padding: 0; width: auto; height: 10.2in; min-height: 0; page-break-after: always; break-after: page; }
+    .sheet:last-child { page-break-after: auto; break-after: auto; }
+    .stub { left: 0; right: 0; bottom: 0; }
+    .print { display: none; }
+  }
 </style>
 </head>
 <body>
 <button class="print" onclick="window.print()">Print bill</button>
+
+<!-- ============================== PAGE 1 ============================== -->
 <main class="sheet">
   <header>
     <div class="brand">
       <div class="logo" aria-hidden="true">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 16c3-4 6-4 9 0s6 4 9 0"/><path d="M12 3v9"/><path d="M8 7l4-4 4 4"/></svg>
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 16c3-4 6-4 9 0s6 4 9 0"/><path d="M12 3v9"/><path d="M8 7l4-4 4 4"/></svg>
       </div>
       <div>
         <h1>Harbor Mobile</h1>
-        <p>Monthly statement</p>
+        <p>Wireless · Home Internet · Devices</p>
       </div>
     </div>
     <div class="ids">
       <div>Account number</div>
       <div class="acct">HM-48217</div>
       <div>Statement S-2026-12 · Issued Dec 12, 2026</div>
-      <div>Jordan Ellis</div>
+      <div>Billing period Nov 12 – Dec 11, 2026</div>
+      <div>Jordan Ellis · 2 lines + Home Internet</div>
+      <div class="page-no">Page 1 of 2</div>
     </div>
   </header>
 
-  <section class="due">
-    <div class="due-box">
-      <div class="label">Total amount due</div>
-      <div class="amount">$154.69</div>
-      <div class="by">Due by Jan 2, 2027</div>
+  <section class="row">
+    <div>
+      <div class="due-box">
+        <div class="label">Total amount due</div>
+        <div class="amount">$341.75</div>
+        <div class="by">Due by Jan 2, 2027</div>
+        <div class="fine">AutoPay: not enrolled. Payments received after the due date may incur a late fee of $10.00. See Terms §7.3.</div>
+      </div>
+      <div class="box kv" style="margin-top: 14px;">
+        <h3>Account summary</h3>
+        <div><span>Previous balance</span><span>$193.00</span></div>
+        <div><span>Payment – thank you</span><span>–$193.00</span></div>
+        <div><span>Balance forward</span><span>$0.00</span></div>
+        <div><span>New charges</span><span>$341.75</span></div>
+        <div class="total"><span>Total due</span><span>$341.75</span></div>
+      </div>
     </div>
-    <div class="summary">
-      <div><span>Previous balance</span><span>$100.00</span></div>
-      <div><span>Payment – thank you</span><span>–$100.00</span></div>
-      <div><span>New charges</span><span>$154.69</span></div>
-      <div class="total"><span>Total due</span><span>$154.69</span></div>
+
+    <div class="box kv">
+      <h3>New charges by category</h3>
+      <div><span>Plans &amp; discounts<sup>*</sup></span><span>$136.83</span></div>
+      <div><span>Home Internet</span><span>$75.98</span></div>
+      <div><span>Devices &amp; protection</span><span>$40.33</span></div>
+      <div><span>Usage &amp; one-time charges</span><span>$69.00</span></div>
+      <div><span>Third-party charges<sup>§</sup></span><span>$9.99</span></div>
+      <div><span>Credits &amp; adjustments</span><span>–$5.00</span></div>
+      <div><span>Taxes, fees &amp; surcharges<sup>‡</sup></span><span>$14.62</span></div>
+      <div class="total"><span>Total new charges</span><span>$341.75</span></div>
+      <div class="sub"><span>Change from last bill</span><span>+$148.75</span></div>
+
+      <div class="glance">
+        <div class="bar" aria-hidden="true" style="background:#e6ebf0">
+          <i style="width:40%;background:#0a7c86"></i><i style="width:22.2%;background:#3fa7b0"></i><i style="width:11.8%;background:#7cc5c9"></i><i style="width:20.2%;background:#f2a541"></i><i style="width:2.9%;background:#d1495b"></i><i style="width:4.3%;background:#8d99ae"></i>
+        </div>
+        <div class="legend">
+          <span style="--c:#0a7c86">Plans</span><span style="--c:#3fa7b0">Internet</span><span style="--c:#7cc5c9">Devices</span><span style="--c:#f2a541">Usage &amp; one-time</span><span style="--c:#d1495b">Third-party</span><span style="--c:#8d99ae">Taxes &amp; fees</span>
+        </div>
+      </div>
     </div>
   </section>
 
-  <h2>New charges · Nov 12 – Dec 11, 2026</h2>
-  <table>
-    <tr><td class="num">1</td><td>Unlimited Plus plan<span class="sub">Nov 12 – Dec 11</span></td><td class="amt">$95.00</td></tr>
-    <tr><td class="num">2</td><td>Loyalty discount<span class="sub">Ended Nov 30 · prorated</span></td><td class="amt">–$9.50</td></tr>
-    <tr><td class="num">3</td><td>Home Internet router rental<span class="sub">Device RT-5521</span></td><td class="amt">$12.99</td></tr>
-    <tr><td class="num">4</td><td>Home Internet router rental<span class="sub">Device RT-5521</span></td><td class="amt">$12.99</td></tr>
-    <tr><td class="num">5</td><td>Late payment fee</td><td class="amt">$10.00</td></tr>
-    <tr><td class="num">6</td><td>International Day Pass – Mexico<span class="sub">Nov 28</span></td><td class="amt">$12.00</td></tr>
-    <tr><td class="num">7</td><td>International Day Pass – Mexico<span class="sub">Nov 29</span></td><td class="amt">$12.00</td></tr>
-    <tr><td class="num">8</td><td>Taxes, fees &amp; surcharges</td><td class="amt">$9.21</td></tr>
-    <tr class="total"><td></td><td>Total new charges</td><td class="amt">$154.69</td></tr>
+  <div class="msgs">
+    <b>Messages for you.</b> Promotional pricing on your account changed during this billing period; amounts may be prorated<sup>*</sup>. A line was added to your account (see Line 2 on page 2); one-time charges may apply per your Customer Agreement. Third-party content purchases are billed on behalf of the provider<sup>§</sup> — to dispute, contact the provider or Harbor within 60 days. Taxes, fees &amp; surcharges vary by location and service and are subject to change<sup>‡</sup>. Device balances shown reflect installments remaining before applicable promotional credits. Save up to $5/line/month with AutoPay (eligible plans; credit appears 1–2 bills after enrollment).
+  </div>
+
+  <div class="twocol">
+    <div>
+      <h2>Usage this period</h2>
+      <table class="mini">
+        <tr><th>Line</th><th class="r">Data</th><th class="r">Hotspot</th><th class="r">Intl days</th></tr>
+        <tr><td>1 · Jordan</td><td class="r">9.4 GB</td><td class="r">0.4 GB</td><td class="r">2</td></tr>
+        <tr><td>2 · Sam (from Nov 20)</td><td class="r">4.1 GB</td><td class="r">0.0 GB</td><td class="r">0</td></tr>
+        <tr><td>Home Internet</td><td class="r">410 GB</td><td class="r">—</td><td class="r">—</td></tr>
+      </table>
+    </div>
+    <div>
+      <h2>Payments &amp; adjustments</h2>
+      <table class="mini">
+        <tr><th>Posted</th><th>Description</th><th class="r">Amount</th></tr>
+        <tr><td>Dec 3</td><td>Payment · card ending 4410 · applied to S-2026-11 (due Dec 2)</td><td class="r">–$193.00</td></tr>
+        <tr><td>Nov 15</td><td>Courtesy credit (see line 16)</td><td class="r">–$5.00</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="stub">
+    <span class="scissor">✂</span>
+    <div>
+      <div>Please return this portion with your payment.</div>
+      <div style="margin-top: 4px;">Harbor Mobile · PO Box 4821 · Oakland, CA 94604</div>
+      <div style="margin-top: 4px;">Jordan Ellis<br>1450 Third St, Apt 6B, San Francisco, CA</div>
+    </div>
+    <div>
+      <div>Account number</div>
+      <div class="big">HM-48217</div>
+      <div style="margin-top: 4px;">Due Jan 2, 2027</div>
+    </div>
+    <div>
+      <div>Amount due</div>
+      <div class="big">$341.75</div>
+      <div style="margin-top: 4px;">Amount enclosed: $__________</div>
+    </div>
+    <div class="ocr">0048217 2026120 00034175 3 0102275</div>
+  </div>
+</main>
+
+<!-- ============================== PAGE 2 ============================== -->
+<main class="sheet">
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 16c3-4 6-4 9 0s6 4 9 0"/><path d="M12 3v9"/><path d="M8 7l4-4 4 4"/></svg>
+      </div>
+      <div>
+        <h1>Detail of charges</h1>
+        <p>Billing period Nov 12 – Dec 11, 2026</p>
+      </div>
+    </div>
+    <div class="ids">
+      <div class="acct">HM-48217</div>
+      <div>Statement S-2026-12</div>
+      <div class="page-no">Page 2 of 2</div>
+    </div>
+  </header>
+
+  <table class="detail" style="margin-top: 10px;">
+    <tr><th>Ln</th><th>Description</th><th>Date / Ref</th><th style="text-align:right">Amount</th></tr>
+
+    <tr class="sec"><td colspan="3">Plans &amp; discounts</td><td class="amt">$136.83</td></tr>
+    <tr><td class="ln">1</td><td>Unlimited Plus – Line 1</td><td class="ref">Nov 12 – Dec 11</td><td class="amt">$95.00</td></tr>
+    <tr><td class="ln">2</td><td>Unlimited Plus – Line 2, from Nov 20 (22/30 days)<sup>*</sup></td><td class="ref">Nov 20 – Dec 11</td><td class="amt">$51.33</td></tr>
+    <tr><td class="ln">3</td><td>Loyalty discount – ended Nov 30 (19/30 days)<sup>*</sup></td><td class="ref">PROMO-LOY12</td><td class="amt">–$9.50</td></tr>
+    <tr><td class="ln">4</td><td>AutoPay discount – not enrolled</td><td class="ref">—</td><td class="amt">$0.00</td></tr>
+    
+    <tr class="sec"><td colspan="3">Home Internet</td><td class="amt">$75.98</td></tr>
+    <tr><td class="ln">5</td><td>Home Internet 300</td><td class="ref">Nov 12 – Dec 11</td><td class="amt">$50.00</td></tr>
+    <tr><td class="ln">6</td><td>Router rental</td><td class="ref">RT-5521</td><td class="amt">$12.99</td></tr>
+    <tr><td class="ln">7</td><td>Router rental</td><td class="ref">RT-5521</td><td class="amt">$12.99</td></tr>
+    
+    <tr class="sec"><td colspan="3">Line 1 · Jordan · (415) 555-0142</td><td class="amt">$64.33</td></tr>
+    <tr><td class="ln">8</td><td>Smartphone 128 GB – installment 14 of 24</td><td class="ref">PH-0917 · bal. $333.30</td><td class="amt">$33.33</td></tr>
+    <tr><td class="ln">9</td><td>Trade-in promotion credit – 14 of 24</td><td class="ref">PH-0917</td><td class="amt">–$10.00</td></tr>
+    <tr><td class="ln">10</td><td>Device Protection+</td><td class="ref">PH-0917</td><td class="amt">$17.00</td></tr>
+    <tr><td class="ln">11</td><td>International Day Pass – Mexico</td><td class="ref">Nov 28</td><td class="amt">$12.00</td></tr>
+    <tr><td class="ln">12</td><td>International Day Pass – Mexico</td><td class="ref">Nov 29</td><td class="amt">$12.00</td></tr>
+    
+    <tr class="sec"><td colspan="3">Line 2 · Sam · (415) 555-0178</td><td class="amt">$44.99</td></tr>
+    <tr><td class="ln">13</td><td>Activation fee – in store</td><td class="ref">Nov 20</td><td class="amt">$35.00</td></tr>
+    <tr><td class="ln">14</td><td>TriviaTxt Premium – third-party subscription<sup>§</sup></td><td class="ref">Nov 21 · SC 84470</td><td class="amt">$9.99</td></tr>
+    
+    <tr class="sec"><td colspan="3">Account charges &amp; credits</td><td class="amt">$5.00</td></tr>
+    <tr><td class="ln">15</td><td>Late payment fee</td><td class="ref">Stmt S-2026-11</td><td class="amt">$10.00</td></tr>
+    <tr><td class="ln">16</td><td>Courtesy credit – Nov 15 call</td><td class="ref">Case 77-31904</td><td class="amt">–$5.00</td></tr>
+    
+    <tr class="sec"><td colspan="3">Taxes, fees &amp; surcharges<sup>‡</sup></td><td class="amt">$14.62</td></tr>
+    <tr><td class="ln">17</td><td>Federal Universal Service Fund</td><td class="ref">Gov’t</td><td class="amt">$4.86</td></tr>
+    <tr><td class="ln">18</td><td>Regulatory Cost Recovery Fee<sup>‡</sup></td><td class="ref">Harbor · 2 lines</td><td class="amt">$3.98</td></tr>
+    <tr><td class="ln">19</td><td>CA 911 surcharge</td><td class="ref">Gov’t</td><td class="amt">$0.60</td></tr>
+    <tr><td class="ln">20</td><td>Sales tax – Device Protection+</td><td class="ref">Gov’t</td><td class="amt">$1.47</td></tr>
+    <tr><td class="ln">21</td><td>San Francisco utility users tax</td><td class="ref">Gov’t</td><td class="amt">$3.71</td></tr>
+    
+    <tr class="grand"><td></td><td>Total new charges</td><td></td><td class="amt">$341.75</td></tr>
   </table>
 
-  <h2>Payments</h2>
-  <div class="payments">Dec 3, 2026 · Card ending 4410 · $100.00 · applied to statement S-2026-11 (due Dec 2)</div>
-
-  <footer>
-    <span>Questions? Video chat with us at harbor.example/help</span>
-    <span>Fictional company and synthetic data for a product demo.</span>
-  </footer>
+  <div class="notes">
+    <p><sup>*</sup> Prorated charges and credits reflect a partial billing period: the number of days the service or promotion was active divided by the days in the period (30).</p>
+    <p><sup>§</sup> Third-party charges are billed by Harbor on behalf of the provider shown (short code 84470, TriviaTxt Mobile Ltd.). Harbor is not responsible for third-party content. Purchases require confirmation per Harbor policy.</p>
+    <p><sup>‡</sup> The Regulatory Cost Recovery Fee is a Harbor charge ($1.99 per phone line), not a tax or government-required charge. Government taxes and surcharges vary by location and are subject to change.</p>
+    <p>Late fees apply to payments not received by the due date per Terms §7.3. Payment processing times vary by method. Device installment balances are due in full upon cancellation of service.</p>
+    <p>Questions? Video chat with us at harbor.example/help. Fictional company and synthetic data for a product demo.</p>
+  </div>
 </main>
 </body>
 </html>

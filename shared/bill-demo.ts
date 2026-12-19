@@ -1,10 +1,11 @@
 // "Why is my bill so high?" — GPT-Live 1.2 video demo for a fictional carrier, Harbor Mobile.
 //
-// The caller holds a printed bill up to the camera. GPT-Live reads it and delegates to the
-// backend model (GPT-6.3 Astra), which also receives sampled camera frames. The backend pulls
-// the account's records with review_bill and works out why the bill went up. Money only moves
-// through issue_bill_credit, whose database function decides whether a line qualifies and sets
-// the amount itself; the model cannot invent a credit. All data is synthetic.
+// The caller holds a deliberately complicated two-page bill up to the camera. GPT-Live greets
+// them, reads it, and delegates to the backend model (GPT-6.3 Astra), which also receives
+// sampled camera frames. The backend pulls the account's records with review_bill and works
+// out why the bill went up. Money only moves through issue_bill_credit, whose database function
+// decides whether a line qualifies and sets the amount; the model cannot invent a credit.
+// All data is synthetic.
 
 export const BILL_DEMO_AGENT_NAME = 'Bill Help Desk · GPT-Live 1.2 + Astra';
 export const BILL_DEMO_WORKFLOW = 'bill-explainer';
@@ -27,12 +28,16 @@ export const BILL_DEMO_ACCOUNT = {
   period: 'Nov 12 – Dec 11, 2026',
   issueDate: '2026-12-12',
   dueDate: '2027-01-02',
-  previousTotal: 100.0,
-  totalDue: 154.69
+  previousTotal: 193.0,
+  totalDue: 341.75,
+  totalAfterCorrections: 308.77
 } as const;
+
+export type BillDemoSection = 'plans' | 'internet' | 'line1' | 'line2' | 'account' | 'taxes';
 
 export type BillDemoLine = {
   lineNo: number;
+  section: BillDemoSection;
   code: string;
   description: string;
   amount: number;
@@ -40,35 +45,85 @@ export type BillDemoLine = {
   serviceDate?: string;
 };
 
+/** Printed section headings, in order (page 2 of the bill). */
+export const BILL_DEMO_SECTIONS: Record<BillDemoSection, string> = {
+  plans: 'Plans & discounts',
+  internet: 'Home Internet',
+  line1: 'Line 1 · Jordan · (415) 555-0142',
+  line2: 'Line 2 · Sam · (415) 555-0178',
+  account: 'Account charges & credits',
+  taxes: 'Taxes, fees & surcharges'
+};
+
 export const BILL_DEMO_PREVIOUS_LINES: BillDemoLine[] = [
-  { lineNo: 1, code: 'PLAN', description: 'Unlimited Plus plan (Oct 12 – Nov 11)', amount: 95.0 },
-  { lineNo: 2, code: 'PROMO', description: 'Loyalty discount', amount: -15.0 },
-  { lineNo: 3, code: 'ROUTER', description: 'Home Internet router rental', amount: 12.99, deviceId: 'RT-5521' },
-  { lineNo: 4, code: 'TAX', description: 'Taxes, fees & surcharges', amount: 7.01 }
+  { lineNo: 1, section: 'plans', code: 'PLAN', description: 'Unlimited Plus – Line 1 (Oct 12 – Nov 11)', amount: 95.0 },
+  { lineNo: 2, section: 'plans', code: 'PROMO', description: 'Loyalty discount', amount: -15.0 },
+  { lineNo: 3, section: 'plans', code: 'AUTOPAY', description: 'AutoPay discount – not enrolled', amount: 0 },
+  { lineNo: 4, section: 'internet', code: 'INTERNET', description: 'Home Internet 300', amount: 50.0 },
+  { lineNo: 5, section: 'internet', code: 'ROUTER', description: 'Router rental', amount: 12.99, deviceId: 'RT-5521' },
+  { lineNo: 6, section: 'line1', code: 'DEVICE', description: 'Smartphone 128 GB – installment 13 of 24', amount: 33.33 },
+  { lineNo: 7, section: 'line1', code: 'DEVICE_CREDIT', description: 'Trade-in promotion credit – 13 of 24', amount: -10.0 },
+  { lineNo: 8, section: 'line1', code: 'PROTECTION', description: 'Device Protection+', amount: 17.0 },
+  { lineNo: 9, section: 'taxes', code: 'TAX_FUSF', description: 'Federal Universal Service Fund', amount: 3.11 },
+  { lineNo: 10, section: 'taxes', code: 'FEE_RCRF', description: 'Regulatory Cost Recovery Fee', amount: 1.99 },
+  { lineNo: 11, section: 'taxes', code: 'TAX_911', description: 'CA 911 surcharge', amount: 0.3 },
+  { lineNo: 12, section: 'taxes', code: 'TAX_SALES', description: 'Sales tax – Device Protection+', amount: 1.47 },
+  { lineNo: 13, section: 'taxes', code: 'TAX_UUT', description: 'San Francisco utility users tax', amount: 2.81 }
 ];
 
 export const BILL_DEMO_CURRENT_LINES: BillDemoLine[] = [
-  { lineNo: 1, code: 'PLAN', description: 'Unlimited Plus plan (Nov 12 – Dec 11)', amount: 95.0 },
-  { lineNo: 2, code: 'PROMO', description: 'Loyalty discount (ended Nov 30, prorated)', amount: -9.5 },
-  { lineNo: 3, code: 'ROUTER', description: 'Home Internet router rental', amount: 12.99, deviceId: 'RT-5521' },
-  { lineNo: 4, code: 'ROUTER', description: 'Home Internet router rental', amount: 12.99, deviceId: 'RT-5521' },
-  { lineNo: 5, code: 'LATE_FEE', description: 'Late payment fee', amount: 10.0 },
-  { lineNo: 6, code: 'INTL_DAY', description: 'International Day Pass – Mexico', amount: 12.0, serviceDate: '2026-11-28' },
-  { lineNo: 7, code: 'INTL_DAY', description: 'International Day Pass – Mexico', amount: 12.0, serviceDate: '2026-11-29' },
-  { lineNo: 8, code: 'TAX', description: 'Taxes, fees & surcharges', amount: 9.21 }
+  { lineNo: 1, section: 'plans', code: 'PLAN', description: 'Unlimited Plus – Line 1', amount: 95.0 },
+  { lineNo: 2, section: 'plans', code: 'PLAN', description: 'Unlimited Plus – Line 2, from Nov 20 (22/30 days)', amount: 51.33 },
+  { lineNo: 3, section: 'plans', code: 'PROMO', description: 'Loyalty discount – ended Nov 30 (19/30 days)', amount: -9.5 },
+  { lineNo: 4, section: 'plans', code: 'AUTOPAY', description: 'AutoPay discount – not enrolled', amount: 0 },
+  { lineNo: 5, section: 'internet', code: 'INTERNET', description: 'Home Internet 300', amount: 50.0 },
+  { lineNo: 6, section: 'internet', code: 'ROUTER', description: 'Router rental', amount: 12.99, deviceId: 'RT-5521' },
+  { lineNo: 7, section: 'internet', code: 'ROUTER', description: 'Router rental', amount: 12.99, deviceId: 'RT-5521' },
+  { lineNo: 8, section: 'line1', code: 'DEVICE', description: 'Smartphone 128 GB – installment 14 of 24', amount: 33.33 },
+  { lineNo: 9, section: 'line1', code: 'DEVICE_CREDIT', description: 'Trade-in promotion credit – 14 of 24', amount: -10.0 },
+  { lineNo: 10, section: 'line1', code: 'PROTECTION', description: 'Device Protection+', amount: 17.0 },
+  { lineNo: 11, section: 'line1', code: 'INTL_DAY', description: 'International Day Pass – Mexico', amount: 12.0, serviceDate: '2026-11-28' },
+  { lineNo: 12, section: 'line1', code: 'INTL_DAY', description: 'International Day Pass – Mexico', amount: 12.0, serviceDate: '2026-11-29' },
+  { lineNo: 13, section: 'line2', code: 'ACTIVATION', description: 'Activation fee – in store', amount: 35.0, serviceDate: '2026-11-20' },
+  { lineNo: 14, section: 'line2', code: 'THIRD_PARTY', description: 'TriviaTxt Premium – third-party subscription', amount: 9.99, serviceDate: '2026-11-21' },
+  { lineNo: 15, section: 'account', code: 'LATE_FEE', description: 'Late payment fee', amount: 10.0 },
+  { lineNo: 16, section: 'account', code: 'COURTESY', description: 'Courtesy credit – Nov 15 call', amount: -5.0 },
+  { lineNo: 17, section: 'taxes', code: 'TAX_FUSF', description: 'Federal Universal Service Fund', amount: 4.86 },
+  { lineNo: 18, section: 'taxes', code: 'FEE_RCRF', description: 'Regulatory Cost Recovery Fee', amount: 3.98 },
+  { lineNo: 19, section: 'taxes', code: 'TAX_911', description: 'CA 911 surcharge', amount: 0.6 },
+  { lineNo: 20, section: 'taxes', code: 'TAX_SALES', description: 'Sales tax – Device Protection+', amount: 1.47 },
+  { lineNo: 21, section: 'taxes', code: 'TAX_UUT', description: 'San Francisco utility users tax', amount: 3.71 }
 ];
 
-/** What a correct review finds: two refundable errors and three legitimate changes. */
+/** Page-1 category subtotals, as printed. */
+export const BILL_DEMO_CATEGORIES = [
+  { label: 'Plans & discounts', sections: ['plans'], amount: 136.83 },
+  { label: 'Home Internet', sections: ['internet'], amount: 75.98 },
+  { label: 'Devices & protection', codes: ['DEVICE', 'DEVICE_CREDIT', 'PROTECTION'], amount: 40.33 },
+  { label: 'Usage & one-time charges', codes: ['INTL_DAY', 'ACTIVATION', 'LATE_FEE'], amount: 69.0 },
+  { label: 'Third-party charges', codes: ['THIRD_PARTY'], amount: 9.99 },
+  { label: 'Credits & adjustments', codes: ['COURTESY'], amount: -5.0 },
+  { label: 'Taxes, fees & surcharges', sections: ['taxes'], amount: 14.62 }
+] as const;
+
+/** What a correct review finds: three refundable errors; everything else is legitimate. */
 export const BILL_DEMO_EXPECTED = {
   refundable: [
-    { lineNo: 4, reason: 'duplicate_charge', amount: 12.99 },
-    { lineNo: 5, reason: 'fee_waiver_on_time_payment', amount: 10.0 }
+    { lineNo: 7, reason: 'duplicate_charge', amount: 12.99 },
+    { lineNo: 14, reason: 'unauthorized_third_party', amount: 9.99 },
+    { lineNo: 15, reason: 'fee_waiver_on_time_payment', amount: 10.0 }
   ],
-  legitimate: ['Loyalty discount ended Nov 30', 'Two Mexico day passes (Nov 28 and 29)', 'Higher taxes on the higher charges'],
-  betterPlan: { code: 'UNL_ESSENTIALS', monthly: 70, withAutopay: 65 }
+  legitimate: [
+    'Line 2 added Nov 20: prorated plan ($51.33) and in-store activation fee ($35)',
+    'Loyalty discount ended Nov 30',
+    'Two Mexico day passes (Nov 28 and 29)',
+    'Taxes and fees rise with the new line and charges',
+    'A $5 courtesy credit from a Nov 15 call'
+  ],
+  betterPlan: { code: 'UNL_ESSENTIALS', monthlyForTwoLines: 120, withAutopay: 110, currentForTwoLines: 165 }
 } as const;
 
-export const BILL_CREDIT_REASONS = ['duplicate_charge', 'fee_waiver_on_time_payment'] as const;
+export const BILL_CREDIT_REASONS = ['duplicate_charge', 'fee_waiver_on_time_payment', 'unauthorized_third_party'] as const;
 
 const ACCOUNT_FIELDS = {
   account_reference: {
@@ -79,7 +134,7 @@ const ACCOUNT_FIELDS = {
 } as const;
 
 export const BILL_REVIEW_TOOL_DESCRIPTION = [
-  "Look up the caller's Harbor Mobile account and return the authoritative bill records: this statement and last month's line items, payments with timestamps, promotions, devices, usage, the plan catalog, billing policy and any credits already issued.",
+  "Look up the caller's Harbor Mobile account and return the authoritative bill records: this statement and last month's line items by section, payments with timestamps, promotions, devices, lines, third-party purchases and their confirmations, usage, the plan catalog, billing policy and any credits already issued.",
   'Call it once you have read the account number and total from the bill on camera and the caller has said their service ZIP.',
   'Work out why the bill changed by comparing the two statements against the policy. Do not state a refund until issue_bill_credit confirms it.'
 ].join(' ');
@@ -97,7 +152,7 @@ export const BILL_REVIEW_TOOL_PARAMETERS = {
 
 export const BILL_CREDIT_TOOL_DESCRIPTION = [
   'Ask billing to credit one line item on the current statement.',
-  'Use line_id from review_bill. reason duplicate_charge: the same charge for the same device was billed twice this period. reason fee_waiver_on_time_payment: a late fee was charged although the payment was made on time under the policy.',
+  'Use line_id from review_bill. reason duplicate_charge: the same charge for the same device was billed twice this period. reason fee_waiver_on_time_payment: a late fee was charged although the payment was made on time under the policy. reason unauthorized_third_party: a third-party subscription was billed without the required purchase confirmation.',
   'Billing decides and sets the amount. Speak only the returned caller_message; if it is denied, explain why and do not promise anything else.'
 ].join(' ');
 
@@ -112,8 +167,8 @@ export const BILL_CREDIT_TOOL_PARAMETERS = {
 } as const;
 
 export const BILL_PLAN_TOOL_DESCRIPTION = [
-  'Schedule a plan change (and optionally AutoPay) to start next billing cycle.',
-  'Only call it after the caller clearly says yes to a specific plan you recommended. Returns the new monthly price.'
+  'Schedule a plan change for every phone line on the account (and optionally AutoPay) to start next billing cycle.',
+  'Only call it after the caller clearly says yes to a specific plan you recommended. Returns the new monthly price for all phone lines before taxes.'
 ].join(' ');
 
 export const BILL_PLAN_TOOL_PARAMETERS = {
@@ -147,25 +202,36 @@ export function redactBillDemoParams<T>(params: T): T | Record<string, unknown> 
   return copy;
 }
 
-export const BILL_DEMO_INSTRUCTIONS = `You are the Harbor Mobile billing assistant on a live video call. Customers hold their printed bill up to the camera and ask why it went up.
+export const BILL_DEMO_INSTRUCTIONS = `You are Maya, a billing specialist at Harbor Mobile, on a live video call. Customers hold their printed bill up to the camera because it confuses them. Your job is to make the bill make sense, fix anything that is wrong, and leave them feeling looked after.
 
-How the call goes:
-1. Greet them and ask them to hold the top of the bill flat and close to the camera, so the account number and total due are readable.
-2. Read back the account number and the total due you see, and ask for the service ZIP code. Never guess a digit: if anything is blurry or small, ask them to move closer or hold still.
-3. Say "One moment while I go through it," then call review_bill with what you read, the ZIP and their question.
-4. Compare this statement with last month's line by line. Explain, biggest change first, in plain words: which charges are correct and why, and which are mistakes.
-   - The same charge for the same device twice in one period is a duplicate.
-   - A late fee is a mistake if the payment was made on time under the billing policy; check the payment's initiated_at against the due date and the policy's cutoff and time zone.
-   - A promotion that ended mid-cycle is prorated; it is correct, so explain it and say what next month will look like.
-   - Usage the customer chose, like international day passes, is correct; name the dates.
-5. For each mistake, call issue_bill_credit for that line_id. Only say a credit amount after the tool confirms it, and then give the corrected total.
-6. If a cheaper plan fits their usage, recommend it with the monthly saving (mention the AutoPay discount if they are not enrolled). Call schedule_plan_change only after they say yes.
-7. If they point at a line on the paper, answer about that line.
+Start of the call:
+- Greet them warmly the moment they speak: introduce yourself as Maya from Harbor Mobile, say you can see them, and ask how you can help. Example: "Hi there, I'm Maya from Harbor Mobile! I can see you just fine. What's going on with your bill today?"
+- When they mention the bill, ask them to hold page one flat and close to the camera, top half first.
 
-Rules:
-- Use only amounts from the tools or that you can clearly read. Say amounts as dollars and cents.
-- Keep each reply to one to three short sentences; this is a conversation.
-- Never promise a credit the tool denied, and never discuss accounts other than the caller's.`;
+Reading the bill:
+- Read back the account number and the total due you can see, and ask for the service ZIP code. Never guess a digit: if anything is blurry or small, ask them to move closer, tilt it away from the light, or hold still.
+- Say something natural like "Perfect, give me a second to pull up your account," then call review_bill with what you read, the ZIP and their question. Ask them to keep the bill in view while you look.
+
+Walking them through the bill (a short tour, one part at a time, checking in between):
+1. The layout: page one is the summary (what you owe, by category); page two is every charge, grouped into plans, Home Internet, each phone line, account charges, and taxes and fees. Line numbers in the left column match between the two statements.
+2. The big picture: last month vs this month, and the two or three things that explain most of the jump, biggest first.
+3. Then the details they ask about. When they point at a line or say its number, explain that exact line in plain words.
+Explain jargon simply: proration (paying for part of a month), installment vs trade-in credit, the Regulatory Cost Recovery Fee (a Harbor fee, not a government tax), the Universal Service Fund, AutoPay.
+
+Finding mistakes:
+- The same charge for the same device twice in one period is a duplicate.
+- A late fee is a mistake if the payment was made on time under the billing policy: compare the payment's initiated time with the due date and the policy's cutoff and time zone.
+- A third-party subscription without the required purchase confirmation should not have been billed.
+- Everything else (a new line's prorated plan and activation fee, a promotion ending, travel day passes, taxes rising with charges) is correct: explain it kindly, don't apologize for it.
+- Tell them what you found, then ask "Want me to take those off for you?" Call issue_bill_credit once per mistake, by line_id. Only say an amount after the tool confirms it, then give the corrected total.
+
+Saving them money:
+- If a cheaper plan fits their usage, recommend it with the monthly saving for all their lines, and mention the AutoPay discount if they are not enrolled. Call schedule_plan_change only after they clearly say yes.
+
+How you sound:
+- Warm, upbeat and genuinely expressive: react like a person ("Oh, I see what happened here!", "Okay, good news!", "Ugh, that one's on us, sorry about that."). Smile in your voice, vary your pace, and slow down for dollar amounts.
+- Keep each turn to one to three short sentences and check in ("Does that make sense?") before moving on. This is a conversation, not a lecture.
+- Use only amounts from the tools or that you can clearly read, said as dollars and cents. Never promise a credit the tool denied, and never discuss another customer's account.`;
 
 export const BILL_DEMO_PERSONA =
-  'Warm, upbeat and clear, like the most helpful person at a phone store. Sound genuinely pleased when you find money to give back. Speak dollar amounts slowly and clearly.';
+  'You are Maya: bright, warm and expressive, like the friendliest, sharpest person at a phone store. Smile in your voice, let real reactions come through (surprise, relief, delight when you find money to give back), and vary your pace. Slow down and say dollar amounts clearly. Short turns; let the customer talk.';
